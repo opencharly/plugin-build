@@ -71,3 +71,41 @@ func TestSelfBase_ABoxCannotBeItsOwnBase(t *testing.T) {
 		t.Fatalf("the build:ensure word (no self) was refused: %v", err)
 	}
 }
+
+// A digest-pinned ref names its repository, not a leaf with the digest glued on: the last colon of
+// `cachyos-v3@sha256:<hex>` is inside the digest, so the tag strip alone left the leaf as
+// `cachyos-v3@sha256` (opencharly/spec#470). The box's own ref pinned by digest still names the box.
+func TestBuildableShortName_ADigestRefNamesItsRepository(t *testing.T) {
+	cfg := &spec.Config{Box: spec.BoxMap{"cachyos-v3": spec.EncodeBox(spec.BoxConfig{})}}
+	cfg.Defaults.Registry = "ghcr.io/opencharly"
+	const digest = "@sha256:f50fa29540b3de01845f908202c91e4cddc7d1cdaac1b25ad33332afba94184b"
+	cases := map[string]string{
+		"docker.io/cachyos/cachyos-v3" + digest:           "",           // upstream, not the box
+		"ghcr.io/opencharly/cachyos-v3" + digest:          "cachyos-v3", // the box's own repository
+		"ghcr.io/opencharly/cachyos-v3:2026.1.1" + digest: "cachyos-v3", // tag AND digest
+	}
+	for ref, want := range cases {
+		if got := buildableShortNamePlugin(ref, cfg); got != want {
+			t.Errorf("buildableShortNamePlugin(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}
+
+// An external base on a project whose namespace graph is CYCLIC (an import back-edge) must resolve
+// to "no box" and return — before spec v0.2026335.2321 the leaf walk recursed until the process died
+// with `fatal error: stack overflow` (opencharly/spec#470).
+func TestBuildableShortName_TerminatesOnACyclicNamespaceGraph(t *testing.T) {
+	a := &spec.Config{Box: spec.BoxMap{"cachyos": spec.EncodeBox(spec.BoxConfig{})}}
+	b := &spec.Config{Box: spec.BoxMap{"whisper": spec.EncodeBox(spec.BoxConfig{})}}
+	a.Namespaces = map[string]*spec.Config{"pw": b}
+	b.Namespaces = map[string]*spec.Config{"cachy": a}
+	root := &spec.Config{Box: spec.BoxMap{"app": spec.EncodeBox(spec.BoxConfig{})}, Namespaces: map[string]*spec.Config{"cachy": a}}
+	for _, ref := range []string{
+		"quay.io/archlinux/archlinux:base-20260719.0.558306",
+		"docker.io/cachyos/cachyos-v3@sha256:f50fa29540b3de01845f908202c91e4cddc7d1cdaac1b25ad33332afba94184b",
+	} {
+		if got := buildableShortNamePlugin(ref, root); got != "" {
+			t.Errorf("buildableShortNamePlugin(%q) = %q, want \"\" (an upstream base is no box)", ref, got)
+		}
+	}
+}

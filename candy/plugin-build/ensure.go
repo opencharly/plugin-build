@@ -237,7 +237,6 @@ func ensureProjectRef(ctx context.Context, ex *sdk.Executor, image, dir, runEngi
 	// pre-build "produced ref": that resolve reads the local image store and is only meaningful
 	// after the build (see aliasBuiltImageOntoRequestedRef).
 	existsRef := resolveImageRefPlugin(image, cfg)
-	fallbackShort := buildableShortNamePlugin(image, cfg)
 
 	if existsRef != "" && kit.LocalImageExists(runEngine, existsRef) {
 		fmt.Fprintf(os.Stderr, "ensure-image: %s present\n", existsRef)
@@ -253,6 +252,9 @@ func ensureProjectRef(ctx context.Context, ex *sdk.Executor, image, dir, runEngi
 		}
 	}
 
+	// The box fallback is computed only once the image is neither present nor pullable: a base
+	// that pulls never walks the project's namespace tree (opencharly/spec#470).
+	fallbackShort := buildableShortNamePlugin(image, cfg)
 	if fallbackShort == "" {
 		return fmt.Errorf("ensure-image %q: not present locally, pull failed, and no buildable short-name match in charly.yml — make the registry public, log in to the registry, or pre-build the image manually", image)
 	}
@@ -347,14 +349,8 @@ func buildableShortNamePlugin(image string, cfg *spec.Config) string {
 	if spec.IsRemoteImageRef(stripped) {
 		return ""
 	}
-	// Strip tag if present. Be careful: a registry like "localhost:5000/foo" has a colon
-	// BEFORE the first slash that's the port, not the tag separator.
-	work := image
-	firstSlash := strings.Index(work, "/")
-	lastColon := strings.LastIndex(work, ":")
-	if lastColon >= 0 && (firstSlash < 0 || lastColon > firstSlash) {
-		work = work[:lastColon]
-	}
+	// The repository the ref names — without its digest and its tag.
+	work := repositoryOf(image)
 	// Take the last path segment.
 	if i := strings.LastIndex(work, "/"); i >= 0 {
 		work = work[i+1:]
@@ -382,9 +378,13 @@ func buildableShortNamePlugin(image string, cfg *spec.Config) string {
 	return ""
 }
 
-// repositoryOf returns an image ref without its tag (a registry port before the first slash is not
-// a tag separator).
+// repositoryOf returns an image ref without its digest and its tag. The digest goes first: the last
+// colon of `repo@sha256:<hex>` is inside the digest, so a tag strip alone would leave `repo@sha256`
+// (opencharly/spec#470). A registry port before the first slash is not a tag separator.
 func repositoryOf(ref string) string {
+	if at := strings.Index(ref, "@"); at >= 0 {
+		ref = ref[:at]
+	}
 	firstSlash := strings.Index(ref, "/")
 	lastColon := strings.LastIndex(ref, ":")
 	if lastColon >= 0 && (firstSlash < 0 || lastColon > firstSlash) {
