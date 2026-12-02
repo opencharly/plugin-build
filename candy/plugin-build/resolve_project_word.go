@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"github.com/opencharly/sdk/deploykit"
 	"hash"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/buildkit"
@@ -185,6 +187,12 @@ func projectCacheKey(dir string, req spec.ResolvedProjectRequest) (*cache.Layout
 		strings.Join(extra, ","), strings.Join(boxes, ","),
 		req.IncludeDisabled, req.LocalSuperproject)
 
+	resolver := resolverIdentity()
+	if resolver == "" {
+		// The resolving binary cannot be identified, so an entry it wrote could be read by a
+		// different resolver: do NOT cache (fail-closed, like an un-enumerable tree).
+		return store, ""
+	}
 	h := sha256.New()
 	if !projectManifestsDigest(h, dir) {
 		// The manifest set could not be fully enumerated — the tree cannot be
@@ -192,7 +200,44 @@ func projectCacheKey(dir string, req spec.ResolvedProjectRequest) (*cache.Layout
 		// possibly-stale entry, never write a digest that omits a manifest).
 		return store, ""
 	}
-	return store, dir + "|" + hex.EncodeToString(h.Sum(nil)) + "|" + scope
+	return store, dir + "|" + hex.EncodeToString(h.Sum(nil)) + "|" + scope + "|resolver=" + resolver
+}
+
+// resolverIdentityFn is the resolving binary's identity: the content digest of the running
+// executable (the charly binary when this plugin is compiled in, the plugin's own binary when it
+// serves out-of-process). The key carries it because an envelope is a function of the RESOLVER as
+// much as of the project: its sdk loaderkit projection, its spec schema and the migration engine
+// that rewrote the remote caches it read (opencharly/plugin-build#77 — a D-PUB build was served
+// the endpoint-less envelope a pre-D-PUB build had cached). The executable's content, not its build
+// info, because a dev build's replaced modules report only their required version, so two builds
+// with different plugin source carry identical build info. Hashing the binary costs ~30 ms once
+// per process. A var so a test can stand in two resolvers.
+var resolverIdentityFn = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	f, err := os.Open(exe)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+var (
+	resolverIdentityOnce  sync.Once
+	resolverIdentityValue string
+)
+
+// resolverIdentity is resolverIdentityFn, computed once per process.
+func resolverIdentity() string {
+	resolverIdentityOnce.Do(func() { resolverIdentityValue = resolverIdentityFn() })
+	return resolverIdentityValue
 }
 
 // openProjectCacheStore opens the shared named `project` ArtifactStore, bounded to
