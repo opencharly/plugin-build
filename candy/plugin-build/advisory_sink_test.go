@@ -19,7 +19,7 @@ func TestDiagWarnSinkCollectsAdvisoriesAsWarnings(t *testing.T) {
 	diag := diagWarnSink(&diags)
 
 	diag(spec.DiagWarning, "candy %s resolved to multiple versions; using newest %s", "acme/thing", "2026.242.1655")
-	diag(spec.DiagWarning, "local candy %q shadows remote candy %q", "punktfunk", "github.com/o/punktfunk")
+	diag(spec.DiagWarning, "local candy %q shadows remote candy %q", "widget", "github.com/o/widget")
 	diag(spec.DiagInfo, "candy %s resolved to multiple git tags with differing content within one scope", "acme/thing")
 
 	if len(diags.Items) != 3 {
