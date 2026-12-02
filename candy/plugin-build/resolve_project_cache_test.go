@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -274,5 +275,58 @@ func TestProjectCacheEvictsOldest(t *testing.T) {
 	}
 	if _, ok := store.Get(keys[len(keys)-1]); !ok {
 		t.Error("the newest entry must survive")
+	}
+}
+
+// standInResolver makes id the resolving binary's identity for the rest of the test.
+func standInResolver(t *testing.T, id string) {
+	t.Helper()
+	prev := resolverIdentityFn
+	resolverIdentityFn = func() string { return id }
+	resolverIdentityOnce = sync.Once{}
+	t.Cleanup(func() {
+		resolverIdentityFn = prev
+		resolverIdentityOnce = sync.Once{}
+	})
+}
+
+// TestProjectCacheIsPerResolver proves the key carries the RESOLVER (opencharly/plugin-build#77):
+// one unchanged project resolved by two different binaries is two entries, so a newer build never
+// reads the envelope an older one cached (the D-PUB build was served a pre-D-PUB envelope with no
+// endpoints). An unidentifiable resolver gets no key at all: never cached, never read.
+func TestProjectCacheIsPerResolver(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHARLY_CACHE_DIR", t.TempDir())
+
+	standInResolver(t, "resolver-old")
+	store, oldKey := projectCacheKey(dir, probeReq(dir))
+	if oldKey == "" {
+		t.Fatal("an identified resolver must get a key")
+	}
+	if err := writeProjectCache(store, oldKey, &spec.ResolvedProject{Candies: map[string]spec.CandyView{"old": {}}}); err != nil {
+		t.Fatalf("writeProjectCache: %v", err)
+	}
+
+	standInResolver(t, "resolver-new")
+	_, newKey := projectCacheKey(dir, probeReq(dir))
+	if newKey == oldKey {
+		t.Fatalf("two resolvers share one key %q: the newer build reads the older envelope", newKey)
+	}
+	if _, ok := readProjectCache(store, newKey); ok {
+		t.Fatal("the newer resolver was served the older resolver's envelope")
+	}
+
+	standInResolver(t, "")
+	if _, key := projectCacheKey(dir, probeReq(dir)); key != "" {
+		t.Fatalf("an unidentifiable resolver must not cache, got key %q", key)
+	}
+}
+
+// TestResolverIdentityIsTheExecutableDigest: the real identity is a non-empty content digest of
+// the running test binary, stable across calls.
+func TestResolverIdentityIsTheExecutableDigest(t *testing.T) {
+	a, b := resolverIdentityFn(), resolverIdentityFn()
+	if len(a) != 64 || a != b {
+		t.Fatalf("resolver identity = %q / %q, want one stable sha256 hex digest", a, b)
 	}
 }
