@@ -121,7 +121,7 @@ func fixedResolvedProjectFixture(t *testing.T) *spec.ResolvedProject {
 			IncludedCandy: []string{"gnupg"},
 			EnvProvides:   map[string]string{"CHARLY_HOME": "/opt/charly"},
 			MCPProvide:    []spec.MCPServerYAML{{Name: "charly-mcp", URL: "http://localhost:9000", Transport: "http"}},
-			Ports:         []int64{9000},
+			Endpoints:     map[string]spec.Endpoint{"mcp": {Port: 9000, Protocol: "http"}},
 			ServiceNames:  []string{"charly-daemon"},
 		},
 	)
