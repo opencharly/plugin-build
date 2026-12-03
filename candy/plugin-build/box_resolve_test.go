@@ -11,7 +11,7 @@ import (
 )
 
 // Relocated from charly/config_test.go (#55 decoupling cone, Batch B). These tests exercise
-// buildkit.ResolveBox / ResolveAllBox / deploykit.CollectBoxPorts directly — capability tests of
+// buildkit.ResolveBox / ResolveAllBox / deploykit.CollectBoxEndpoints directly — capability tests of
 // the resolve engine, not of charly's own loader. The former charly-side tests built their *Config
 // via LoadConfig("testdata") (a real project fixture) or a literal &Config{}; both shapes are
 // reconstructed here as literal spec.Config trees (charly's `Config` type IS `spec.Config` — a
@@ -287,41 +287,45 @@ func TestResolveImageBuilders(t *testing.T) {
 	}
 }
 
-// TestCollectBoxPorts proves the box's published ports are inherited from EVERY
-// candy in its base chain (boxes no longer declare ports), deduped by container
-// port, sorted ascending, with the /udp suffix preserved.
-func TestCollectBoxPorts(t *testing.T) {
-	mk := func(name string, specs ...spec.PortSpec) spec.CandyReader {
-		m := spec.CandyModel{Port: specs}
-		m.Name = name
-		v := spec.CandyView{Name: name}
-		return deploykit.NewSpecCandyModel(m, v)
+// TestCollectBoxEndpoints proves a box's endpoints are inherited from EVERY candy in its base chain
+// (boxes declare none), by name: two candies providing one name identically merge, a candy
+// providing none adds nothing, and a udp transport is kept (D-PUB-1).
+func TestCollectBoxEndpoints(t *testing.T) {
+	mk := func(name string, eps map[string]spec.Endpoint) deploykit.CandyModel {
+		return deploykit.NewSpecCandyModel(spec.CandyModel{Name: name, Endpoint: eps}, spec.CandyView{Name: name})
 	}
-	layers := map[string]spec.CandyReader{
-		"sshd":     mk("sshd", spec.PortSpec{Port: 2222, Protocol: "tcp"}),
-		"web":      mk("web", spec.PortSpec{Port: 3000, Protocol: "https+insecure"}),
-		"cdp":      mk("cdp", spec.PortSpec{Port: 9222}),
-		"udp-svc":  mk("udp-svc", spec.PortSpec{Port: 47998, Protocol: "udp"}),
-		"web-dup":  mk("web-dup", spec.PortSpec{Port: 3000}), // duplicate container port → deduped
-		"no-ports": mk("no-ports"),
+	layers := map[string]deploykit.CandyModel{
+		"sshd":     mk("sshd", map[string]spec.Endpoint{"ssh": {Port: 2222, Transport: "tcp"}}),
+		"web":      mk("web", map[string]spec.Endpoint{"web": {Port: 3000, Protocol: "https+insecure"}}),
+		"cdp":      mk("cdp", map[string]spec.Endpoint{"cdp": {Port: 9222}}),
+		"udp-svc":  mk("udp-svc", map[string]spec.Endpoint{"stream": {Port: 47998, Transport: "udp"}}),
+		"web-dup":  mk("web-dup", map[string]spec.Endpoint{"web": {Port: 3000, Protocol: "https+insecure"}}), // identical → merged
+		"no-ports": mk("no-ports", nil),
 	}
 	cfg := &spec.Config{
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
-			// child inherits the base box's candy ports
+			// child inherits the base box's candy endpoints
 			"base":  {Candy: []string{"sshd", "web"}},
 			"child": {Base: "base", Candy: []string{"cdp", "udp-svc", "web-dup", "no-ports"}},
 		}),
 	}
 
-	got, err := deploykit.CollectBoxPorts(cfg, layers, "child")
+	got, err := deploykit.CollectBoxEndpoints(cfg, layers, "child")
 	if err != nil {
-		t.Fatalf("CollectBoxPorts() error = %v", err)
+		t.Fatalf("CollectBoxEndpoints() error = %v", err)
 	}
-	// Inherited (sshd 2222, web 3000) + own (cdp 9222, udp 47998); web-dup's
-	// 3000 deduped; sorted by container port; /udp preserved.
-	want := []string{"2222", "3000", "9222", "47998/udp"}
+	want := map[string]spec.Endpoint{
+		"ssh":    {Port: 2222, Transport: "tcp"},
+		"web":    {Port: 3000, Protocol: "https+insecure"},
+		"cdp":    {Port: 9222},
+		"stream": {Port: 47998, Transport: "udp"},
+	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("CollectBoxPorts(child) = %v, want %v", got, want)
+		t.Errorf("CollectBoxEndpoints(child) = %v, want %v", got, want)
+	}
+	// The EXPOSE form: sorted guest ports, udp kept.
+	if ports := deploykit.ExposePorts(got); !reflect.DeepEqual(ports, []string{"2222", "3000", "9222", "47998/udp"}) {
+		t.Errorf("ExposePorts = %v, want [2222 3000 9222 47998/udp]", ports)
 	}
 }
 

@@ -79,9 +79,13 @@
           "transport": "http"
         }
       ],
-      "port": [
-        9000
-      ],
+      "endpoint": {
+        "mcp": {
+          "port": 9000,
+          "transport": "",
+          "protocol": "http"
+        }
+      },
       "service_name": [
         "charly-daemon"
       ]
