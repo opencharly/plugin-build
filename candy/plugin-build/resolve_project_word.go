@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/opencharly/sdk/kit"
 	"github.com/opencharly/sdk/loaderkit"
 	"github.com/opencharly/spec/cache"
+	"github.com/opencharly/spec/proc"
 	"github.com/opencharly/spec/spec"
 )
 
@@ -71,14 +71,13 @@ func resolveProjectEnvelope(ctx context.Context, ex *sdk.Executor, req spec.Reso
 	}
 	fmt.Fprintf(os.Stderr, "charly: resolving project (first run — may take a moment)...\n")
 
-	// LocalSuperproject mirrors the deleted charly/resolved_project_host.go's
-	// applySelfSuperprojectOverride(dir) call — reproduced here PURELY (os/exec + loaderkit, zero
-	// host-only coupling), since a compiled-in plugin shares the host's OS process/environment, so
-	// os.Setenv here is visible to the SAME per-call ensureRepoLeg
-	// EnsureRepoDownloaded call that reads CHARLY_REPO_OVERRIDE. Used today by
-	// candy/plugin-check/checkproject.go.
+	// LocalSuperproject runs the resolve under the self-superproject override pair (a compiled-in
+	// plugin shares the host's OS process/environment, so os.Setenv here is visible to the SAME
+	// per-call ensureRepoLeg EnsureRepoDownloaded call that reads CHARLY_REPO_OVERRIDE). The value
+	// is effectiveRepoOverride's — the SAME value projectCacheKey keyed this resolve under. Used
+	// today by candy/plugin-check/checkproject.go.
 	if req.LocalSuperproject {
-		restore := applySelfSuperprojectOverridePlugin(dir)
+		restore := setRepoOverride(effectiveRepoOverride(dir, req))
 		defer restore()
 	}
 
@@ -165,6 +164,16 @@ const projectCacheEntries = 16
 // LocalSuperproject belongs here for the same reason: it applies a CHARLY_REPO_OVERRIDE around the
 // resolve, so it decides whether refs resolve from the local superproject or from the fetch cache.
 //
+// (5) The EFFECTIVE CHARLY_REPO_OVERRIDE (the operator's env value plus, under LocalSuperproject,
+// the self-superproject pair) and the manifest content of every tree it redirects a repo to. The
+// resolve reads that env value INSIDE EnsureRepoDownloaded, so it is a resolve input like any
+// other: keyed without it, an override run was served an envelope cached for the pinned tags and
+// a pinned run was served the uncommitted override tree (opencharly/plugin-build#83, measured on
+// charly's check-k8s-deploy: the deploy walked the pinned vm-k3s-server while its checks read the
+// override). The override trees are mutable working copies, so their manifests are hashed exactly
+// like the project's own; an override tree that cannot be enumerated makes the resolve
+// un-cacheable.
+//
 // The cache is the shared `spec/cache` ArtifactStore (an OCI Image Layout, spec#148), so every
 // resolved-project entry is a content-addressed manifest and the store's own prune bounds it. An
 // inert store (no config dir) makes every read a miss and every write a no-op, so the caller never
@@ -200,6 +209,10 @@ func projectCacheKey(dir string, req spec.ResolvedProjectRequest) (*cache.Layout
 		// possibly-stale entry, never write a digest that omits a manifest).
 		return store, ""
 	}
+	if !repoOverrideDigest(h, effectiveRepoOverride(dir, req)) {
+		// An override tree could not be resolved or enumerated: fail closed, as above.
+		return store, ""
+	}
 	return store, dir + "|" + hex.EncodeToString(h.Sum(nil)) + "|" + scope + "|resolver=" + resolver
 }
 
@@ -221,7 +234,7 @@ var resolverIdentityFn = func() string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return ""
@@ -352,57 +365,62 @@ func writeProjectCache(store *cache.Layout, key string, rp *spec.ResolvedProject
 	return store.Put(key, cache.Entry{Payload: raw})
 }
 
-// applySelfSuperprojectOverridePlugin is the plugin-side, pure reproduction of charly core's
-// (deleted-site) applySelfSuperprojectOverride/selfSuperprojectOverridePair (charly/refs.go): it
-// makes this resolve obey the same local-candy rule as a subsequent bed session by pointing the
-// remote-ref resolver at the checkout's OWN superproject working tree, when this project is
-// checked out as a git submodule. Zero host-only dependency (os/exec + loaderkit.RootRepoIdentity),
-// so it is reproduced here rather than round-tripped through a host leg.
-func applySelfSuperprojectOverridePlugin(projectDir string) func() {
-	pair := selfSuperprojectOverridePairPlugin(projectDir)
-	if pair == "" {
+// effectiveRepoOverride returns the CHARLY_REPO_OVERRIDE value a resolve for req runs under: the
+// operator's env value, plus the self-superproject pair when req.LocalSuperproject applies it. The
+// operator's entries stay FIRST, so an explicit override wins over the auto pair
+// (proc.MergeRepoOverrides). It is the ONE computation both the cache key and the resolve use.
+func effectiveRepoOverride(dir string, req spec.ResolvedProjectRequest) string {
+	v := os.Getenv(proc.RepoOverrideEnv)
+	if req.LocalSuperproject {
+		v = proc.MergeRepoOverrides(v, proc.SelfSuperprojectOverridePair(dir))
+	}
+	return strings.TrimSpace(v)
+}
+
+// repoOverrideDigest folds an effective CHARLY_REPO_OVERRIDE value into the cache key: every pair
+// IN ORDER (the first entry for a repo wins, so order is meaning, not noise), and the manifest
+// digest of the tree each pair's repo resolves to through proc.RepoOverrideDir — the ONE parse the
+// resolver itself uses. It returns false when an override cannot be resolved or its tree cannot be
+// enumerated, so the caller fails closed. An empty value adds nothing, so a resolve without an
+// override keys exactly as before.
+func repoOverrideDigest(h hash.Hash, override string) bool {
+	if override == "" {
+		return true
+	}
+	for pair := range strings.SplitSeq(override, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		eq := strings.LastIndex(pair, "=")
+		if eq < 0 {
+			return false
+		}
+		treeDir, ok, err := proc.RepoOverrideDir(pair[:eq], override)
+		if err != nil || !ok {
+			return false
+		}
+		_, _ = fmt.Fprintf(h, "override\x00%s\x00%s\x00", pair, treeDir)
+		if !projectManifestsDigest(h, treeDir) {
+			return false
+		}
+	}
+	return true
+}
+
+// setRepoOverride sets CHARLY_REPO_OVERRIDE for the duration of a resolve and returns the restore.
+// An empty value changes nothing.
+func setRepoOverride(value string) func() {
+	if value == "" {
 		return func() {}
 	}
-	old, had := os.LookupEnv(repoOverrideEnv)
-	_ = os.Setenv(repoOverrideEnv, mergeRepoOverridesPlugin(old, pair))
+	old, had := os.LookupEnv(proc.RepoOverrideEnv)
+	_ = os.Setenv(proc.RepoOverrideEnv, value)
 	return func() {
 		if had {
-			_ = os.Setenv(repoOverrideEnv, old)
+			_ = os.Setenv(proc.RepoOverrideEnv, old)
 			return
 		}
-		_ = os.Unsetenv(repoOverrideEnv)
-	}
-}
-
-// repoOverrideEnv mirrors charly core's RepoOverrideEnv (charly/refs.go) — a plain literal, no
-// host-only logic behind it.
-const repoOverrideEnv = "CHARLY_REPO_OVERRIDE"
-
-func selfSuperprojectOverridePairPlugin(projectDir string) string {
-	out, err := exec.Command("git", "-C", projectDir, "rev-parse", "--show-superproject-working-tree").Output()
-	if err != nil {
-		return ""
-	}
-	superDir := strings.TrimSpace(string(out))
-	if superDir == "" {
-		return ""
-	}
-	identity := loaderkit.RootRepoIdentity(superDir)
-	if identity == "" {
-		return ""
-	}
-	return identity + "=" + superDir
-}
-
-func mergeRepoOverridesPlugin(existing, add string) string {
-	existing = strings.TrimSpace(existing)
-	add = strings.TrimSpace(add)
-	switch {
-	case existing == "":
-		return add
-	case add == "":
-		return existing
-	default:
-		return existing + "," + add
+		_ = os.Unsetenv(proc.RepoOverrideEnv)
 	}
 }
