@@ -8,16 +8,16 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// TestDaemonOptions_MapsAuthoredBuildkit pins the defaults.buildkit surface onto the
+// TestDaemonOptions_MapsTheSectionDaemon pins the section.build.daemon surface onto the
 // buildkitdrive daemon settings: every authored field wins, the GC disable is a pointer
 // (absent = enabled with the package's 100 GB budget), and the registry mirror prefers the
-// project over the env fallback.
-func TestDaemonOptions_MapsAuthoredBuildkit(t *testing.T) {
+// local document over the env fallback.
+func TestDaemonOptions_MapsTheSectionDaemon(t *testing.T) {
 	gcOff := false
 	c := driveConfig{
-		StageParallelism: 4,
-		RegistryMirror:   "env-mirror:5000",
-		Buildkit: &spec.Buildkit{
+		ActionConcurrency: 4,
+		RegistryMirror:    "env-mirror:5000",
+		Daemon: &spec.Buildkit{
 			ProcessMode:      "sandbox",
 			MaxParallelism:   8,
 			Snapshotter:      "overlayfs",
@@ -37,7 +37,7 @@ func TestDaemonOptions_MapsAuthoredBuildkit(t *testing.T) {
 	}
 	o := c.daemonOptions()
 	if o.MaxParallelism != 8 {
-		t.Errorf("authored max_parallelism must win over stage_parallelism: got %d", o.MaxParallelism)
+		t.Errorf("authored max_parallelism must win over action_concurrency: got %d", o.MaxParallelism)
 	}
 	if o.RegistryMirror != "cfg-mirror:5000" {
 		t.Errorf("authored registry_mirror must win over the env fallback: got %q", o.RegistryMirror)
@@ -56,11 +56,11 @@ func TestDaemonOptions_MapsAuthoredBuildkit(t *testing.T) {
 	}
 }
 
-// TestDaemonOptions_DefaultsWithoutAuthoredBuildkit: a project that authors no buildkit
+// TestDaemonOptions_FallbacksWithoutADaemonSection: a machine that sets no daemon
 // block still passes the drive's fallbacks; the GC budget itself defaults in
-// sdk/buildkitdrive, so the cache-preserving policy applies without any project change.
-func TestDaemonOptions_DefaultsWithoutAuthoredBuildkit(t *testing.T) {
-	c := driveConfig{StageParallelism: 4, RegistryMirror: "env-mirror:5000"}
+// sdk/buildkitdrive, so the cache-preserving policy applies without any local setting.
+func TestDaemonOptions_FallbacksWithoutADaemonSection(t *testing.T) {
+	c := driveConfig{ActionConcurrency: 4, RegistryMirror: "env-mirror:5000"}
 	o := c.daemonOptions()
 	if o.MaxParallelism != 4 || o.RegistryMirror != "env-mirror:5000" {
 		t.Errorf("unauthored settings must take the drive fallbacks: %+v", o)
@@ -81,8 +81,8 @@ func TestDaemonOptions_DefaultsWithoutAuthoredBuildkit(t *testing.T) {
 func TestDaemonOptions_RendersTheDaemonConfig(t *testing.T) {
 	gc := true
 	c := driveConfig{
-		StageParallelism: 4,
-		Buildkit: &spec.Buildkit{
+		ActionConcurrency: 4,
+		Daemon: &spec.Buildkit{
 			ProcessMode:      "sandbox",
 			MaxParallelism:   8,
 			Snapshotter:      "overlayfs",
@@ -118,9 +118,9 @@ func TestDaemonOptions_RendersTheDaemonConfig(t *testing.T) {
 		}
 	}
 
-	// Unauthored: the stage parallelism and sdk's 100 GB GC default still render, so a project
+	// Unauthored: the action concurrency and sdk's 100 GB GC default still render, so a machine
 	// that authors nothing gets the cache-preserving daemon (opencharly/charly#1292).
-	plain := buildkitdrive.DaemonConfig((driveConfig{StageParallelism: 4}).daemonOptions())
+	plain := buildkitdrive.DaemonConfig((driveConfig{ActionConcurrency: 4}).daemonOptions())
 	for _, want := range []string{
 		"max-parallelism = 4",
 		`reservedSpace = "100GB"`,
@@ -128,7 +128,7 @@ func TestDaemonOptions_RendersTheDaemonConfig(t *testing.T) {
 		`minFreeSpace = "10GB"`,
 	} {
 		if !strings.Contains(plain, want) {
-			t.Errorf("an unauthored project must still render %q:\n%s", want, plain)
+			t.Errorf("a machine that sets no daemon must still render %q:\n%s", want, plain)
 		}
 	}
 }

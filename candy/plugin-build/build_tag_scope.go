@@ -40,7 +40,7 @@ func resolveBoxViewsWithTagScope(cfg *spec.Config, layers map[string]spec.CandyR
 	// auto-intermediates (pure sdk). An intermediate is a SYNTHETIC cache node the resolve invents,
 	// not a node any repo owns, so it starts on the shared CalVer like every other non-output box;
 	// the ones on a target's chain are promoted below with the chain they serve.
-	resolved, err = deploykit.ComputeIntermediates(resolved, layers, intermediateDefaults(cfg), borrowedTag)
+	resolved, err = deploykit.ComputeIntermediates(resolved, layers, imageRegistry(cfg), borrowedTag)
 	if err != nil {
 		return nil, nil, fmt.Errorf("computing intermediates: %w", err)
 	}

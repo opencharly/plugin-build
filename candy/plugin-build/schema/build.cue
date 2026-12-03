@@ -22,6 +22,6 @@
 	platform?:         string
 	cache?:            string
 	no_cache?:         bool
-	jobs?:             int
-	stage_parallelism?: int
+	concurrency?:        int
+	action_concurrency?: int
 }

@@ -23,15 +23,13 @@ var testBaseline = []string{
 }
 
 // TestWriteContextIgnore verifies the generated .containerignore / .dockerignore carry the
-// always-on baseline AND defaults.context_ignore, that duplicates are collapsed, and that both
+// always-on baseline AND the local document's section.build.context_ignore (D-STORE-15), that duplicates are collapsed, and that both
 // engine files are byte-identical in body.
 func TestWriteContextIgnore(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &spec.Config{
-		// "image" duplicated to exercise dedup against author input.
-		Defaults: spec.BoxConfig{ContextIgnore: []string{"image", ".check", "image"}},
-	}
-	if err := writeContextIgnore(dir, cfg, testBaseline); err != nil {
+	// "image" duplicated to exercise dedup against author input.
+	contextIgnore := spec.TextSet{"image", ".check", "image"}
+	if err := writeContextIgnore(dir, contextIgnore, testBaseline); err != nil {
 		t.Fatalf("writeContextIgnore: %v", err)
 	}
 

@@ -79,15 +79,9 @@ func TestResolvePipeline_LeavesEffectiveVersionUnset(t *testing.T) {
 	// GlobalCandyOrder need a layer for every referenced candy, and this test is about the
 	// version field, not candy resolution.
 	cfg := &spec.Config{
-		Defaults: spec.BoxConfig{
-			Base:      "quay.io/fedora/fedora:43",
-			Platforms: []string{"linux/amd64"},
-			Tag:       "auto",
-			Registry:  "ghcr.io/test",
-			Build:     []string{"rpm"},
-		},
+		Default: &spec.DocumentDefault{ImageRegistry: "ghcr.io/test"},
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
-			"demo": {Base: "quay.io/fedora/fedora:43"},
+			"demo": {Base: "quay.io/fedora/fedora:43", Platforms: []string{"linux/amd64"}, Build: []string{"rpm"}},
 		}),
 	}
 	opts := resolveOptsFixture(spec.ResolveOpts{})
@@ -97,7 +91,7 @@ func TestResolvePipeline_LeavesEffectiveVersionUnset(t *testing.T) {
 		t.Fatalf("ResolveAllBox: %v", err)
 	}
 	// Exactly the calls resolveBuildEngine still makes after the removal, in order.
-	resolved, err = deploykit.ComputeIntermediates(resolved, map[string]deploykit.CandyModel{}, intermediateDefaults(cfg), "test")
+	resolved, err = deploykit.ComputeIntermediates(resolved, map[string]deploykit.CandyModel{}, imageRegistry(cfg), "test")
 	if err != nil {
 		t.Fatalf("ComputeIntermediates: %v", err)
 	}

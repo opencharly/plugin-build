@@ -85,6 +85,14 @@ func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildReq
 	}
 	cfg := uf.ProjectConfig()
 
+	// How this machine builds is the LOCAL document's build section (D-STORE-15), never the
+	// project's (D-DOC-2): read it once, here, and thread it to the FS prep and the drive model.
+	section, err := kit.LocalSectionFor(ctx)
+	if err != nil {
+		return spec.BuildResolveReply{Error: errString(err)}, nil
+	}
+	build := buildSectionOf(section)
+
 	// --- 2. build VOCABULARY (distro/builder/init) — plugin-side projection over uf ---
 	distroCfg := loaderkit.ProjectDistroConfig(uf, resolveDistroLeg(ctx, ex))
 	builderCfg := loaderkit.ProjectBuilderConfig(uf)
@@ -177,7 +185,7 @@ func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildReq
 	// R1): it existed only to push the resolved boxes into the host's render-seam Generator cache,
 	// and with every render seam now peer-dispatched (no host callback at all) that cache has no
 	// readers. Dropping it also drops a whole redundant host-side local candy scan per build.
-	if err := runHostFSPrep(ctx, ex, dir, filepath.Join(dir, ".build"), cfg, layers, resolved, boxes, generateOnly); err != nil {
+	if err := runHostFSPrep(ctx, ex, dir, filepath.Join(dir, ".build"), cfg, build.ContextIgnore, layers, resolved, boxes, generateOnly); err != nil {
 		return spec.BuildResolveReply{Error: errString(err)}, nil
 	}
 
@@ -259,24 +267,17 @@ func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildReq
 	}
 	descriptors := buildDriveDescriptors(buildSet, resolved)
 
-	def := cfg.Defaults
-	return spec.BuildResolveReply{
-		Engine:           engine,
-		EngineName:       rt.RunEngine,
-		Platform:         platform,
-		Order:            order,
-		Levels:           levels,
-		Boxes:            descriptors,
-		Jobs:             int64(resolveDriveJobs(int(req.Jobs), def)),
-		StageParallelism: int64(buildkit.ResolveStageParallelism(resolveDriveStageParallelism(int(req.StageParallelism), def), resolveIntPtrDrive(def.StageParallelismCap))),
-		Cache:            resolveDriveCache(req.Cache, def),
-		KeepImages:       int64(resolveIntPtrDrive(def.KeepImages)),
-		// The daemon settings the project authored under defaults.buildkit. One buildkitd
-		// serves every box, so this is read from defaults only (a box-level value is
-		// documented as ignored by the schema).
-		Buildkit:        def.Buildkit,
+	reply := spec.BuildResolveReply{
+		Engine:          engine,
+		EngineName:      rt.RunEngine,
+		Platform:        platform,
+		Order:           order,
+		Levels:          levels,
+		Boxes:           descriptors,
 		ResolvedProject: rp,
-	}, nil
+	}
+	applyDriveTunables(&reply, req, section)
+	return reply, nil
 }
 
 // connectPluginsOrFatal runs the build-time plugin CONNECT leg (registry M — host
@@ -330,36 +331,70 @@ func buildDriveDescriptors(buildSet []string, resolved map[string]*buildkit.Reso
 	return descriptors
 }
 
-// --- pure drive-model tunable resolvers (mirror the former core build tunable resolution) ---
+// --- pure drive-model tunable resolvers: a CLI value wins, else the local build section ---
 
-func resolveDriveJobs(jobs int, def spec.BoxConfig) int {
-	if jobs == 0 {
-		jobs = resolveIntPtrDrive(def.Jobs)
-	}
-	if jobs < 1 {
-		return jobsFallback
-	}
-	return jobs
+// applyDriveTunables sets the drive model's tunables on reply: a CLI value wins, else the local
+// document's build section (D-STORE-15), else the build plugin's own default; and what pruning
+// keeps, from its operations section (D-STORE-16). The daemon settings are the machine's: one
+// daemon serves every box.
+func applyDriveTunables(reply *spec.BuildResolveReply, req spec.BuildRequest, section spec.DocumentSection) {
+	build := buildSectionOf(section)
+	reply.Concurrency = int64(resolveDriveConcurrency(req.Concurrency, build.Concurrency))
+	reply.ActionConcurrency = int64(buildkit.ResolveActionConcurrency(resolveDriveActionCount(req.ActionConcurrency, build.ActionConcurrency), intOrZero(build.ActionConcurrencyLimit)))
+	reply.Cache = resolveDriveCache(req.Cache, build.Cache)
+	reply.Retention = retentionOf(section)
+	reply.Daemon = build.Daemon
 }
 
-// resolveDriveStageParallelism resolves the INNER concurrency — the stages of one build, the
-// knob the contract renamed from `podman_jobs` to `stage_parallelism`. Its schema-side half and
-// its migration entry are already landed; this is the drive's read of it.
-func resolveDriveStageParallelism(sp int, def spec.BoxConfig) int {
-	if sp == 0 {
-		return resolveIntPtrDrive(def.StageParallelism)
+// buildSectionOf returns the local document's build section (D-STORE-15), the zero section when
+// the document sets none: every field is optional and the build plugin's own default applies.
+func buildSectionOf(section spec.DocumentSection) spec.BuildSection {
+	if section.Build == nil {
+		return spec.BuildSection{}
 	}
-	return sp
+	return *section.Build
 }
 
-func resolveDriveCache(cache string, def spec.BoxConfig) string {
-	if cache == "" {
-		return def.Cache
+// retentionOf returns the local document's `section.operations.retention` (D-STORE-16), nil when
+// the document sets none.
+func retentionOf(section spec.DocumentSection) *spec.Retention {
+	if section.Operations == nil {
+		return nil
 	}
-	return cache
+	return section.Operations.Retention
 }
 
-func resolveIntPtrDrive(v *int) int {
+// resolveDriveConcurrency resolves how many boxes build at once: `--concurrency`, else
+// `section.build.concurrency`, else concurrencyFallback.
+func resolveDriveConcurrency(flag int, section *int) int {
+	if flag == 0 {
+		flag = intOrZero(section)
+	}
+	if flag < 1 {
+		return concurrencyFallback
+	}
+	return flag
+}
+
+// resolveDriveActionCount resolves the pinned count of IR actions of one build: `--action-concurrency`,
+// else `section.build.action_concurrency`'s count. 0 is `auto` (or absent), which
+// buildkit.ResolveActionConcurrency turns into the CPU-proportional value.
+func resolveDriveActionCount(flag int, section *spec.ActionConcurrency) int {
+	if flag != 0 || section == nil {
+		return flag
+	}
+	return section.Count
+}
+
+// resolveDriveCache resolves where the build cache is kept: `--cache`, else `section.build.cache`.
+func resolveDriveCache(flag, section string) string {
+	if flag == "" {
+		return section
+	}
+	return flag
+}
+
+func intOrZero(v *int) int {
 	if v != nil {
 		return *v
 	}
@@ -383,20 +418,15 @@ func boxBuildkitOpts(boxes []string, includeDisabled bool, distroCfg *spec.Distr
 	return o
 }
 
-// intermediateDefaults lifts cfg.Defaults into deploykit.IntermediateDefaults (mirrors charly's
-// ComputeIntermediates shim).
-func intermediateDefaults(cfg *spec.Config) deploykit.IntermediateDefaults {
-	return deploykit.IntermediateDefaults{
-		Builder:   spec.BuilderMap(cfg.Defaults.Builder),
-		UID:       cfg.Defaults.UID,
-		User:      cfg.Defaults.User,
-		GID:       cfg.Defaults.GID,
-		Merge:     cfg.Defaults.Merge,
-		Registry:  cfg.Defaults.Registry,
-		Platforms: cfg.Defaults.Platforms,
-		Distro:    cfg.Defaults.Distro,
-		Build:     cfg.Defaults.Build,
+// imageRegistry is where this document's boxes are published (DESIGN D-CANDY-10): the effective
+// `default.image_registry`. The effective value — the local document's over the project's — is
+// core's linker's to resolve (D-DEF-3); this reads the value the config it is handed carries, and
+// keeps no precedence chain of its own. "" is no registry: no box is published.
+func imageRegistry(cfg *spec.Config) string {
+	if cfg == nil || cfg.Default == nil {
+		return ""
 	}
+	return string(cfg.Default.ImageRegistry)
 }
 
 // resolveUserContextPlugin is the plugin-side reproduction of charly's Generator.resolveUserContext

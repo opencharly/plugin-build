@@ -389,7 +389,7 @@ func projectResolvedProjectLeg(ctx context.Context, ex *sdk.Executor, cfg *spec.
 			return includeNames[name]
 		},
 		ComputeIntermediates: func(boxes map[string]*buildkit.ResolvedBox, l map[string]spec.CandyReader, c *spec.Config, tag string) (map[string]*buildkit.ResolvedBox, error) {
-			return deploykit.ComputeIntermediates(boxes, l, intermediateDefaults(c), tag)
+			return deploykit.ComputeIntermediates(boxes, l, imageRegistry(c), tag)
 		},
 		ExternalizedBuilders: buildkit.ExternalizedBuilders,
 	}

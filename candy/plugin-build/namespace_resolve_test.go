@@ -101,17 +101,21 @@ func TestResolveNamespacedBase_BuilderRefRequalified(t *testing.T) {
 // default: an image whose base is reached through an import namespace and resolves to a
 // cachyos/Arch distro must auto-select arch-builder WITHOUT any per-image `builder:` declaration —
 // the root `arch` image (whose distro: matches and whose bare arch-builder ref resolves in root)
-// supplies it. Without the fix this resolves fedora-builder (the Fedora-only defaults.builder) —
-// the exact bug that silently built a Fedora builder for cachyos images.
+// supplies it. Without the fix this resolved the Fedora builder a Fedora-only document default once
+// supplied — the exact bug that silently built a Fedora builder for cachyos images. The root
+// `fedora` image supplies the Fedora builder the same distro-keyed way, which the guard below pins.
 func TestResolveBuilder_DistroKeyed_NoExplicitMap(t *testing.T) {
 	root := &spec.Config{
-		Defaults: spec.BoxConfig{Builder: spec.BuilderMap{"pixi": "fedora-builder", "npm": "fedora-builder"}},
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
 			"arch": {
 				Base: "quay.io/cachyos/cachyos:latest", Build: []string{"pac"},
 				Builder: spec.BuilderMap{"pixi": "arch-builder", "npm": "arch-builder"}, Distro: []string{"arch"},
 			},
-			"arch-builder":   {Base: "quay.io/cachyos/cachyos:latest", Build: []string{"pac"}, Produce: []string{"pixi", "npm"}, Distro: []string{"arch"}},
+			"arch-builder": {Base: "quay.io/cachyos/cachyos:latest", Build: []string{"pac"}, Produce: []string{"pixi", "npm"}, Distro: []string{"arch"}},
+			"fedora": {
+				Base: "quay.io/fedora/fedora:43", Build: []string{"rpm"},
+				Builder: spec.BuilderMap{"pixi": "fedora-builder", "npm": "fedora-builder"}, Distro: []string{"fedora"},
+			},
 			"fedora-builder": {Base: "quay.io/fedora/fedora:43", Build: []string{"rpm"}, Produce: []string{"pixi", "npm"}, Distro: []string{"fedora"}},
 			"cachyos-app":    {Base: "sub.cachyos"},
 			"fedora-app":     {Base: "sub.fedora"},
