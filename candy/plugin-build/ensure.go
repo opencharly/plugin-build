@@ -24,13 +24,11 @@ package build
 //     ref via aliasBuiltImageOntoRequestedRef, whose doc comment carries the cold-store ordering
 //     constraint that alias must respect.
 //
-// Tier 3 needs NO host round trip anymore: the box-ref resolve (the exists/pull ref +
-// the buildable short name) is computed plugin-side off the cfg the K1 loader reverse legs
-// return: the registry is the document's effective `default.image_registry` (imageRegistry,
-// DESIGN D-CANDY-10) and the name is the leaf after namespace descent. The "box-ref-resolve" HostBuild seam is DELETED
-// (#55 coneK1 #8 — deploykit.ResolveSpecBox shed from the build:ensure path; the host file keeps
-// only resolveImageRefForEnsure for the builder-venue reverse leg, coneD territory). Tiers 1-2
-// and the podman pull/tag exec are pure sdk/kit + os/exec.
+// Tier 3 makes no host round trip: the box-ref resolve (the exists/pull ref and the buildable
+// short name) is computed plugin-side from the cfg the K1 loader reverse legs return. The
+// registry is the document's effective `default.image_registry` (imageRegistry, DESIGN
+// D-CANDY-10) and the name is the leaf after namespace descent. Tiers 1-2 and the pull/tag exec
+// are pure sdk/kit + os/exec.
 
 import (
 	"bytes"
@@ -105,13 +103,12 @@ func ensureRemoteRef(ctx context.Context, ex *sdk.Executor, image, stripped, run
 		fmt.Fprintf(os.Stderr, "ensure-image: resolve %s: %s\n", image, errMsg)
 		return fmt.Errorf("ensure-image %q: pull failed and remote build failed: %s", image, errMsg)
 	}
-	// Compute the registry pull ref PLUGIN-SIDE: the "remote-image-resolve" host seam now does
-	// ONLY the git clone/cache (K1 loader wave — sheds deploykit.ResolveSpecBox from charly
-	// core); the plugin loads the cached repo's cfg via the K1 loader reverse legs + reads the
-	// box's registry/name itself (the document's effective `default.image_registry`, D-CANDY-10,
-	// then kit.ResolveShellImageRef). An empty ref (box not found / no registry configured) skips the
-	// pull attempt and falls straight to the build fallback — preserving the former behavior
-	// where a remote box with no resolvable pull ref just built from source.
+	// The registry pull ref is computed PLUGIN-SIDE: the "remote-image-resolve" host seam does
+	// only the git clone/cache, and the plugin loads the cached repo's cfg via the K1 loader
+	// reverse legs and reads the box's registry and name itself (the document's effective
+	// `default.image_registry`, D-CANDY-10, then kit.ResolveShellImageRef). An empty ref (the box
+	// is not found) skips the pull attempt and goes straight to the build fallback, so a remote
+	// box with no resolvable pull ref builds from source.
 	imageRef := resolveRemoteImageRef(ctx, ex, rr.CacheDir, rr.BoxName)
 	if imageRef != "" {
 		if kit.LocalImageExists(runEngine, imageRef) {
@@ -194,13 +191,11 @@ func builtRefForBox(built []string, box string) string {
 }
 
 // resolveRemoteImageRef computes the registry pull ref for a remote box PLUGIN-SIDE, loading the
-// cached repo's cfg via the K1 loader reverse legs (the host "remote-image-resolve" seam now does
-// ONLY the git clone/cache — K1 loader wave, deploykit.ResolveSpecBox shed from charly core). It
-// returns "" if the box can't be loaded/found, so the caller skips the pull and falls back to a
-// build. The registry is the document's effective `default.image_registry` (imageRegistry,
-// D-CANDY-10), then kit.ResolveShellImageRef (the re-export of container.ResolveShellImageRef the former host
-// path used). The tag is "" — the caller (ensureRemoteRef) passes an empty tag to the seam, so the
-// former host ImageRef was likewise tag-less.
+// cached repo's cfg via the K1 loader reverse legs (the host "remote-image-resolve" seam does only
+// the git clone/cache). It returns "" if the box can't be loaded/found, so the caller skips the
+// pull and falls back to a build. The registry is the document's effective
+// `default.image_registry` (imageRegistry, D-CANDY-10), then kit.ResolveShellImageRef. The tag
+// is "": the caller (ensureRemoteRef) passes an empty tag to the seam.
 func resolveRemoteImageRef(ctx context.Context, ex *sdk.Executor, dir, boxName string) string {
 	uf, ok, err := loaderkit.LoadUnifiedViaExecutor(ctx, ex, dir)
 	if err != nil || !ok || uf == nil {
@@ -214,14 +209,12 @@ func resolveRemoteImageRef(ctx context.Context, ex *sdk.Executor, dir, boxName s
 }
 
 func ensureProjectRef(ctx context.Context, ex *sdk.Executor, image, dir, runEngine, self string) error {
-	// Plugin-side self-resolve (#55 coneK1 #8): load the project cfg via the K1 loader reverse
-	// legs + compute all 4 box-ref reply fields directly — NO "box-ref-resolve" HostBuild seam
-	// (deleted) and NO deploykit.ResolveSpecBox (the host-side deploykit call is shed from this
-	// path). The registry is the document's effective `default.image_registry` (imageRegistry,
-	// D-CANDY-10), the name the leaf after namespace descent, then kit.ResolveShellImageRef. A nil cfg (load
-	// failed / no charly.yml) mirrors the former host behavior where LoadConfig erroring left
-	// cfg nil → resolveImageRefForEnsure errored → ExistsRef/PullRef empty + build-fallback
-	// attempted against a nil cfg (→ "" → the "no buildable short-name match" error).
+	// Plugin-side self-resolve: load the project cfg via the K1 loader reverse legs and compute
+	// the box ref directly, with no host seam. The registry is the document's effective
+	// `default.image_registry` (imageRegistry, D-CANDY-10), the name the leaf after namespace
+	// descent, then kit.ResolveShellImageRef. A nil cfg (the load failed, or there is no
+	// charly.yml) leaves the exists/pull ref empty, and the build fallback against it reports the
+	// "no buildable short-name match" error.
 	cfg := loadProjectCfgForEnsure(ctx, ex, dir)
 
 	// existsRef doubles as the pull ref — one resolve, one meaning. There is deliberately NO
@@ -292,8 +285,8 @@ func loadProjectCfgForEnsure(ctx context.Context, ex *sdk.Executor, dir string) 
 // (namespace descent via SplitNamespaceRef, the name the leaf, the registry the owning document's
 // effective `default.image_registry` (imageRegistry, D-CANDY-10), then ResolveShellImageRef).
 // An identifier that is NOT a box of this project is an external image and is returned as written,
-// so the caller pulls it (`debian:13` is Docker Hub's library/debian — plugin-build#61); only a nil
-// cfg (no project to resolve against) returns "".
+// so the caller pulls it (`debian:13` is Docker Hub's library/debian, not the box `debian`); only
+// a nil cfg (no project to resolve against) returns "".
 func resolveImageRefPlugin(image string, cfg *spec.Config) string {
 	if image == "" {
 		return ""

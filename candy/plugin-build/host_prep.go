@@ -46,8 +46,7 @@ func contextIgnoreBaselineLeg(ctx context.Context, ex *sdk.Executor) ([]string, 
 // section.build.context_ignore, D-STORE-15) into BOTH .containerignore and .dockerignore at the
 // project root (the build context root). Single source of values, two render targets — keeps
 // podman and docker builds in lockstep without a hand-maintained dotfile. Insertion order is
-// deterministic (fixed baseline, then authored order), duplicates collapsed. Byte-identical to the former charly/generate.go
-// (*Generator).writeContextIgnore.
+// deterministic (fixed baseline, then authored order), duplicates collapsed.
 func writeContextIgnore(dir string, contextIgnore spec.TextSet, baseline []string) error {
 	seen := make(map[string]bool)
 	var patterns []string

@@ -40,10 +40,9 @@ func boxMapOfFixture(m map[string]spec.BoxConfig) spec.BoxMap {
 	return out
 }
 
-// testdataStyleConfig reconstructs the box tree the former charly/testdata/images.yml +
-// build.yml fixture declared (7 named images, one disabled), as a literal spec.Config — the same
-// shape TestResolveImage/TestFullTag/TestEnabledField/TestResolveImageNotFound exercised via
-// charly's own LoadConfig("testdata"). A box's own fields are never defaulted by its document
+// testdataStyleConfig is a box tree of 7 named images, one disabled, as a literal spec.Config —
+// the shape TestResolveImage/TestFullTag/TestEnabledField/TestResolveImageNotFound read. A box's
+// own fields are never defaulted by its document
 // (DESIGN D-DEF-2), so each box authors its own `build:`; the document's `default:` carries only
 // where its boxes are published (D-CANDY-10).
 func testdataStyleConfig() *spec.Config {

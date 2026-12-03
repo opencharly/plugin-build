@@ -118,7 +118,7 @@ func TestDaemonOptions_RendersTheDaemonConfig(t *testing.T) {
 		}
 	}
 
-	// Unauthored: the action concurrency and sdk's 100 GB GC default still render, so a machine
+	// Unauthored: the action concurrency and sdk's 100 GB GC default render, so a machine
 	// that authors nothing gets the cache-preserving daemon (opencharly/charly#1292).
 	plain := buildkitdrive.DaemonConfig((driveConfig{ActionConcurrency: 4}).daemonOptions())
 	for _, want := range []string{

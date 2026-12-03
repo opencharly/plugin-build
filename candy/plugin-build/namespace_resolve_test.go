@@ -101,9 +101,8 @@ func TestResolveNamespacedBase_BuilderRefRequalified(t *testing.T) {
 // default: an image whose base is reached through an import namespace and resolves to a
 // cachyos/Arch distro must auto-select arch-builder WITHOUT any per-image `builder:` declaration —
 // the root `arch` image (whose distro: matches and whose bare arch-builder ref resolves in root)
-// supplies it. Without the fix this resolved the Fedora builder a Fedora-only document default once
-// supplied — the exact bug that silently built a Fedora builder for cachyos images. The root
-// `fedora` image supplies the Fedora builder the same distro-keyed way, which the guard below pins.
+// supplies it, so a cachyos image never builds with a Fedora builder. The root `fedora` image
+// supplies the Fedora builder the same distro-keyed way, which the guard below pins.
 func TestResolveBuilder_DistroKeyed_NoExplicitMap(t *testing.T) {
 	root := &spec.Config{
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{

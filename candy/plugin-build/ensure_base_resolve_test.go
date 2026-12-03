@@ -124,8 +124,8 @@ func TestBuildableShortName_TerminatesOnACyclicNamespaceGraph(t *testing.T) {
 
 // A box is published under its OWNING document's effective `default.image_registry` and its name
 // in that document (DESIGN D-CANDY-10): nothing else names where it is published, so a namespaced
-// box takes its namespace's registry, not the importer's. (A box has no registry of its own:
-// opencharly/spec#508 retires #Box.registry, so the type system guards that arm.)
+// box takes its namespace's registry, not the importer's. publishedRepository reads no box field
+// for the registry.
 func TestPublishedRepository_IsTheOwningDocumentsImageRegistry(t *testing.T) {
 	sub := &spec.Config{
 		Default: &spec.DocumentDefault{ImageRegistry: "ghcr.io/sub"},
