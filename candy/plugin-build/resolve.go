@@ -185,7 +185,7 @@ func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildReq
 	// R1): it existed only to push the resolved boxes into the host's render-seam Generator cache,
 	// and with every render seam now peer-dispatched (no host callback at all) that cache has no
 	// readers. Dropping it also drops a whole redundant host-side local candy scan per build.
-	if err := runHostFSPrep(ctx, ex, dir, filepath.Join(dir, ".build"), cfg, build.ContextIgnore, layers, resolved, boxes, generateOnly); err != nil {
+	if err := runHostFSPrep(ctx, ex, dir, filepath.Join(dir, ".build"), cfg, build, layers, resolved, boxes, generateOnly); err != nil {
 		return spec.BuildResolveReply{Error: errString(err)}, nil
 	}
 
