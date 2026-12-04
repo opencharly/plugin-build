@@ -11,9 +11,9 @@ import (
 )
 
 // drive_tunables_test.go — how this machine builds is the LOCAL document's build section
-// (DESIGN D-STORE-15), and what pruning keeps its operations section (D-STORE-16): read through
-// kit.LocalSection, the one reader of that file, and applied by applyDriveTunables. A CLI value
-// wins over the section; the build plugin's own default applies where both are absent.
+// (DESIGN D-STORE-15): read through kit.LocalSection, the one reader of that file, and applied by
+// applyDriveTunables. A CLI value wins over the section; the build plugin's own default applies
+// where both are absent.
 
 // localSectionFixture writes a per-host document carrying section: and reads it back through the
 // same reader the resolve uses.
@@ -38,9 +38,6 @@ func TestApplyDriveTunables_ReadsTheLocalSection(t *testing.T) {
     cache: ci
     daemon:
       snapshotter: overlayfs
-  operations:
-    retention:
-      image: 2
 `)
 	var reply spec.BuildResolveReply
 	applyDriveTunables(&reply, spec.BuildRequest{}, section)
@@ -55,9 +52,6 @@ func TestApplyDriveTunables_ReadsTheLocalSection(t *testing.T) {
 	}
 	if reply.Daemon == nil || reply.Daemon.Snapshotter != "overlayfs" {
 		t.Errorf("Daemon = %+v, want section.build.daemon", reply.Daemon)
-	}
-	if reply.Retention == nil || reply.Retention.Image == nil || *reply.Retention.Image != 2 {
-		t.Errorf("Retention = %+v, want section.operations.retention", reply.Retention)
 	}
 }
 
@@ -102,7 +96,7 @@ func TestApplyDriveTunables_AutoAndAbsentTakeTheFallbacks(t *testing.T) {
 	if reply.ActionConcurrency != buildkit.ActionConcurrencyLimitFallback {
 		t.Errorf("ActionConcurrency = %d, want ActionConcurrencyLimitFallback %d", reply.ActionConcurrency, buildkit.ActionConcurrencyLimitFallback)
 	}
-	if reply.Cache != "" || reply.Daemon != nil || reply.Retention != nil {
+	if reply.Cache != "" || reply.Daemon != nil {
 		t.Errorf("an absent section must set nothing else: %+v", reply)
 	}
 }

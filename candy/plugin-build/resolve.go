@@ -334,15 +334,14 @@ func buildDriveDescriptors(buildSet []string, resolved map[string]*buildkit.Reso
 // --- pure drive-model tunable resolvers: a CLI value wins, else the local build section ---
 
 // applyDriveTunables sets the drive model's tunables on reply: a CLI value wins, else the local
-// document's build section (D-STORE-15), else the build plugin's own default; and what pruning
-// keeps, from its operations section (D-STORE-16). The daemon settings are the machine's: one
-// daemon serves every box.
+// document's build section (D-STORE-15), else the build plugin's own default. The daemon settings
+// are the machine's: one daemon serves every box. What pruning keeps (D-STORE-16) is not a drive
+// tunable: `charly box build` (plugin-box) reads it through kit.LocalRetention.
 func applyDriveTunables(reply *spec.BuildResolveReply, req spec.BuildRequest, section spec.DocumentSection) {
 	build := buildSectionOf(section)
 	reply.Concurrency = int64(resolveDriveConcurrency(req.Concurrency, build.Concurrency))
 	reply.ActionConcurrency = int64(buildkit.ResolveActionConcurrency(resolveDriveActionCount(req.ActionConcurrency, build.ActionConcurrency), intOrZero(build.ActionConcurrencyLimit)))
 	reply.Cache = resolveDriveCache(req.Cache, build.Cache)
-	reply.Retention = retentionOf(section)
 	reply.Daemon = build.Daemon
 }
 
@@ -353,15 +352,6 @@ func buildSectionOf(section spec.DocumentSection) spec.BuildSection {
 		return spec.BuildSection{}
 	}
 	return *section.Build
-}
-
-// retentionOf returns the local document's `section.operations.retention` (D-STORE-16), nil when
-// the document sets none.
-func retentionOf(section spec.DocumentSection) *spec.Retention {
-	if section.Operations == nil {
-		return nil
-	}
-	return section.Operations.Retention
 }
 
 // resolveDriveConcurrency resolves how many boxes build at once: `--concurrency`, else

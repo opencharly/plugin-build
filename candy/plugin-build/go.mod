@@ -3,7 +3,7 @@ module github.com/opencharly/plugin-build/candy/plugin-build
 go 1.26.8
 
 require (
-	github.com/opencharly/sdk v0.2026337.1320
+	github.com/opencharly/sdk v0.2026338.532
 	golang.org/x/sync v0.23.0
 )
 
