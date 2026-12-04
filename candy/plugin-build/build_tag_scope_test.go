@@ -37,7 +37,7 @@ const (
 func tagScopeFixture() *spec.Config {
 	const archBase = "quay.io/archlinux/archlinux:base-20260719.0.558306"
 	return &spec.Config{
-		Defaults: spec.BoxConfig{Registry: "ghcr.io/opencharly"},
+		Default: &spec.DocumentDefault{ImageRegistry: "ghcr.io/opencharly"},
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
 			"arch": {
 				Base: archBase, Build: []string{"pac"}, Distro: []string{"arch"},
@@ -191,5 +191,29 @@ func assertBoxTag(t *testing.T, resolved map[string]*deploykit.ResolvedBox, name
 	}
 	if !strings.HasSuffix(img.FullTag, ":"+want) {
 		t.Errorf("%s.FullTag = %q, want it to end with %q", name, img.FullTag, ":"+want)
+	}
+}
+
+// TestBuildTagScope_IntermediatesArePublishedToTheDocumentsRegistry: an auto-intermediate is
+// published where its document's boxes are — the effective `default.image_registry`
+// (DESIGN D-CANDY-10) the resolve hands deploykit.ComputeIntermediates.
+func TestBuildTagScope_IntermediatesArePublishedToTheDocumentsRegistry(t *testing.T) {
+	resolved, _, err := resolveBoxViewsWithTagScope(
+		tagScopeFixture(), tagScopeLayers(),
+		nil, false, "",
+		tagScopeBorrowed, tagScopeBorrowed,
+		&spec.DistroConfig{}, &spec.BuilderConfig{},
+	)
+	if err != nil {
+		t.Fatalf("resolveBoxViewsWithTagScope: %v", err)
+	}
+	for _, name := range []string{"arch-a", "fedora-a"} {
+		img, ok := resolved[name]
+		if !ok || !img.Auto {
+			t.Fatalf("%s is not an auto-intermediate of the fixture (resolved: %v)", name, ok)
+		}
+		if img.Registry != "ghcr.io/opencharly" || !strings.HasPrefix(img.FullTag, "ghcr.io/opencharly/"+name+":") {
+			t.Errorf("%s: Registry=%q FullTag=%q, want the document's image_registry ghcr.io/opencharly", name, img.Registry, img.FullTag)
+		}
 	}
 }

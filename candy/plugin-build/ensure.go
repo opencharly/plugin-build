@@ -24,14 +24,11 @@ package build
 //     ref via aliasBuiltImageOntoRequestedRef, whose doc comment carries the cold-store ordering
 //     constraint that alias must respect.
 //
-// Tier 3 needs NO host round trip anymore: the box-ref resolve (the exists/pull ref +
-// the buildable short name) is computed plugin-side off the cfg the K1 loader reverse legs
-// return (byte-identical Registry/Name to the former host-side deploykit.ResolveSpecBox path —
-// buildkit config_resolve.go:101-103: resolved.Registry = img.Registry || cfg.Defaults.Registry,
-// resolved.Name = leaf after namespace descent). The "box-ref-resolve" HostBuild seam is DELETED
-// (#55 coneK1 #8 — deploykit.ResolveSpecBox shed from the build:ensure path; the host file keeps
-// only resolveImageRefForEnsure for the builder-venue reverse leg, coneD territory). Tiers 1-2
-// and the podman pull/tag exec are pure sdk/kit + os/exec.
+// Tier 3 makes no host round trip: the box-ref resolve (the exists/pull ref and the buildable
+// short name) is computed plugin-side from the cfg the K1 loader reverse legs return. The
+// registry is the document's effective `default.image_registry` (imageRegistry, DESIGN
+// D-CANDY-10) and the name is the leaf after namespace descent. Tiers 1-2 and the pull/tag exec
+// are pure sdk/kit + os/exec.
 
 import (
 	"bytes"
@@ -106,14 +103,12 @@ func ensureRemoteRef(ctx context.Context, ex *sdk.Executor, image, stripped, run
 		fmt.Fprintf(os.Stderr, "ensure-image: resolve %s: %s\n", image, errMsg)
 		return fmt.Errorf("ensure-image %q: pull failed and remote build failed: %s", image, errMsg)
 	}
-	// Compute the registry pull ref PLUGIN-SIDE: the "remote-image-resolve" host seam now does
-	// ONLY the git clone/cache (K1 loader wave — sheds deploykit.ResolveSpecBox from charly
-	// core); the plugin loads the cached repo's cfg via the K1 loader reverse legs + reads the
-	// box's registry/name itself (byte-identical to the former host-side deploykit.ResolveSpecBox
-	// → ResolveShellImageRef path: img.Registry || cfg.Defaults.Registry, buildkit
-	// config_resolve.go:101-103). An empty ref (box not found / no registry configured) skips the
-	// pull attempt and falls straight to the build fallback — preserving the former behavior
-	// where a remote box with no resolvable pull ref just built from source.
+	// The registry pull ref is computed PLUGIN-SIDE: the "remote-image-resolve" host seam does
+	// only the git clone/cache, and the plugin loads the cached repo's cfg via the K1 loader
+	// reverse legs and reads the box's registry and name itself (the document's effective
+	// `default.image_registry`, D-CANDY-10, then kit.ResolveShellImageRef). An empty ref (the box
+	// is not found) skips the pull attempt and goes straight to the build fallback, so a remote
+	// box with no resolvable pull ref builds from source.
 	imageRef := resolveRemoteImageRef(ctx, ex, rr.CacheDir, rr.BoxName)
 	if imageRef != "" {
 		if kit.LocalImageExists(runEngine, imageRef) {
@@ -196,41 +191,30 @@ func builtRefForBox(built []string, box string) string {
 }
 
 // resolveRemoteImageRef computes the registry pull ref for a remote box PLUGIN-SIDE, loading the
-// cached repo's cfg via the K1 loader reverse legs (the host "remote-image-resolve" seam now does
-// ONLY the git clone/cache — K1 loader wave, deploykit.ResolveSpecBox shed from charly core). It
-// returns "" if the box can't be loaded/found, so the caller skips the pull and falls back to a
-// build. Byte-identical Registry/Name to the former host-side deploykit.ResolveSpecBox path:
-// resolved.Registry = img.Registry || cfg.Defaults.Registry (buildkit/config_resolve.go:101-103),
-// then kit.ResolveShellImageRef (the re-export of container.ResolveShellImageRef the former host
-// path used). The tag is "" — the caller (ensureRemoteRef) passes an empty tag to the seam, so the
-// former host ImageRef was likewise tag-less.
+// cached repo's cfg via the K1 loader reverse legs (the host "remote-image-resolve" seam does only
+// the git clone/cache). It returns "" if the box can't be loaded/found, so the caller skips the
+// pull and falls back to a build. The registry is the document's effective
+// `default.image_registry` (imageRegistry, D-CANDY-10), then kit.ResolveShellImageRef. The tag
+// is "": the caller (ensureRemoteRef) passes an empty tag to the seam.
 func resolveRemoteImageRef(ctx context.Context, ex *sdk.Executor, dir, boxName string) string {
 	uf, ok, err := loaderkit.LoadUnifiedViaExecutor(ctx, ex, dir)
 	if err != nil || !ok || uf == nil {
 		return ""
 	}
 	cfg := uf.ProjectConfig()
-	img, ok := cfg.BoxConfig(boxName)
-	if !ok {
+	if _, ok := cfg.BoxConfig(boxName); !ok {
 		return ""
 	}
-	registry := img.Registry
-	if registry == "" {
-		registry = cfg.Defaults.Registry
-	}
-	return kit.ResolveShellImageRef(registry, boxName, "")
+	return kit.ResolveShellImageRef(imageRegistry(cfg), boxName, "")
 }
 
 func ensureProjectRef(ctx context.Context, ex *sdk.Executor, image, dir, runEngine, self string) error {
-	// Plugin-side self-resolve (#55 coneK1 #8): load the project cfg via the K1 loader reverse
-	// legs + compute all 4 box-ref reply fields directly — NO "box-ref-resolve" HostBuild seam
-	// (deleted) and NO deploykit.ResolveSpecBox (the host-side deploykit call is shed from this
-	// path). Byte-identical Registry/Name to the former host path: resolved.Registry =
-	// img.Registry || cfg.Defaults.Registry, resolved.Name = leaf after namespace descent
-	// (buildkit/config_resolve.go:101-103), then kit.ResolveShellImageRef. A nil cfg (load
-	// failed / no charly.yml) mirrors the former host behavior where LoadConfig erroring left
-	// cfg nil → resolveImageRefForEnsure errored → ExistsRef/PullRef empty + build-fallback
-	// attempted against a nil cfg (→ "" → the "no buildable short-name match" error).
+	// Plugin-side self-resolve: load the project cfg via the K1 loader reverse legs and compute
+	// the box ref directly, with no host seam. The registry is the document's effective
+	// `default.image_registry` (imageRegistry, D-CANDY-10), the name the leaf after namespace
+	// descent, then kit.ResolveShellImageRef. A nil cfg (the load failed, or there is no
+	// charly.yml) leaves the exists/pull ref empty, and the build fallback against it reports the
+	// "no buildable short-name match" error.
 	cfg := loadProjectCfgForEnsure(ctx, ex, dir)
 
 	// existsRef doubles as the pull ref — one resolve, one meaning. There is deliberately NO
@@ -271,7 +255,7 @@ func ensureProjectRef(ctx context.Context, ex *sdk.Executor, image, dir, runEngi
 		Boxes:           []string{fallbackShort},
 		Dir:             dir,
 		IncludeDisabled: true,
-		Jobs:            4,
+		Concurrency:     concurrencyFallback,
 	}, runEngine)
 	if berr != nil {
 		return fmt.Errorf("ensure-image %q: pull failed and local build failed: %w", image, berr)
@@ -298,12 +282,11 @@ func loadProjectCfgForEnsure(ctx context.Context, ex *sdk.Executor, dir string) 
 // resolveImageRefPlugin converts a user-authored image identifier into a fully-qualified
 // registry ref usable for `LocalImageExists` / `podman pull`, PLUGIN-SIDE. Full refs pass
 // through; short / qualified names resolve against cfg via the namespace-aware ResolveBoxRef
-// (byte-identical to the former host resolveImageRefForEnsure → deploykit.ResolveSpecBox →
-// buildkit.ResolveBox path: namespace descent via SplitNamespaceRef, resolved.Name = leaf,
-// resolved.Registry = img.Registry || nsCfg.Defaults.Registry, then ResolveShellImageRef).
+// (namespace descent via SplitNamespaceRef, the name the leaf, the registry the owning document's
+// effective `default.image_registry` (imageRegistry, D-CANDY-10), then ResolveShellImageRef).
 // An identifier that is NOT a box of this project is an external image and is returned as written,
-// so the caller pulls it (`debian:13` is Docker Hub's library/debian — plugin-build#61); only a nil
-// cfg (no project to resolve against) returns "".
+// so the caller pulls it (`debian:13` is Docker Hub's library/debian, not the box `debian`); only
+// a nil cfg (no project to resolve against) returns "".
 func resolveImageRefPlugin(image string, cfg *spec.Config) string {
 	if image == "" {
 		return ""
@@ -314,7 +297,7 @@ func resolveImageRefPlugin(image string, cfg *spec.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	img, nsCfg, ok := cfg.ResolveBoxRef(image)
+	_, nsCfg, ok := cfg.ResolveBoxRef(image)
 	if !ok {
 		// Not a box of this project: an external image (`debian:13` is Docker Hub's
 		// library/debian), pulled exactly as written — the engine normalizes a short name. Returning
@@ -322,11 +305,7 @@ func resolveImageRefPlugin(image string, cfg *spec.Config) string {
 		// (plugin-build#61).
 		return image
 	}
-	registry := img.Registry
-	if registry == "" {
-		registry = nsCfg.Defaults.Registry
-	}
-	return kit.ResolveShellImageRef(registry, spec.LeafName(image), "")
+	return kit.ResolveShellImageRef(imageRegistry(nsCfg), spec.LeafName(image), "")
 }
 
 // buildableShortNamePlugin returns the short name (project charly.yml key) this identifier maps
@@ -371,7 +350,10 @@ func buildableShortNamePlugin(image string, cfg *spec.Config) string {
 		// Docker Hub's `debian:13` against a project box `debian` — is NOT that box, and building
 		// the box to "obtain" it is how `box build debian` came to wait on its own lock
 		// (plugin-build#61).
-		if image == work || publishedRepository(cfg, q) == repositoryOf(image) {
+		if image == work {
+			return q
+		}
+		if repo := publishedRepository(cfg, q); repo != "" && repo == repositoryOf(image) {
 			return q
 		}
 	}
@@ -393,20 +375,19 @@ func repositoryOf(ref string) string {
 	return ref
 }
 
-// publishedRepository returns the repository a project box is published under — its registry
-// (the box's own, else its namespace's default) and its leaf name — computed from the config alone,
-// with no local-store probe. "" when the box does not resolve.
+// publishedRepository returns a project box's published repository (DESIGN D-CANDY-10):
+// `<image_registry>/<name>`, the effective `default.image_registry` of the document that owns the
+// box and the box's name in that document — computed from the config alone, with no local-store
+// probe. "" when the box does not resolve, and "" when that document has no effective
+// image_registry: then no box is published, so no ref names one.
 func publishedRepository(cfg *spec.Config, box string) string {
-	img, nsCfg, ok := cfg.ResolveBoxRef(box)
+	_, nsCfg, ok := cfg.ResolveBoxRef(box)
 	if !ok {
 		return ""
 	}
-	registry := img.Registry
+	registry := imageRegistry(nsCfg)
 	if registry == "" {
-		registry = nsCfg.Defaults.Registry
-	}
-	if registry == "" {
-		return spec.LeafName(box)
+		return ""
 	}
 	return registry + "/" + spec.LeafName(box)
 }

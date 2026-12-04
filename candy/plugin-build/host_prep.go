@@ -42,13 +42,12 @@ func contextIgnoreBaselineLeg(ctx context.Context, ex *sdk.Executor) ([]string, 
 	return out, nil
 }
 
-// writeContextIgnore renders the build-context exclude list (baseline + defaults.context_ignore)
-// into BOTH .containerignore and .dockerignore at the project root (the build context root). Single
-// source of values, two render targets — keeps podman and docker builds in lockstep without a
-// hand-maintained dotfile. Insertion order is deterministic (fixed baseline, then author-ordered
-// config), duplicates collapsed. Byte-identical to the former charly/generate.go
-// (*Generator).writeContextIgnore.
-func writeContextIgnore(dir string, cfg *spec.Config, baseline []string) error {
+// writeContextIgnore renders the build-context exclude list (baseline + the local document's
+// build section's context_ignore, D-STORE-15) into BOTH .containerignore and .dockerignore at the
+// project root (the build context root). Single source of values, two render targets — keeps
+// podman and docker builds in lockstep without a hand-maintained dotfile. Insertion order is
+// deterministic (fixed baseline, then authored order), duplicates collapsed.
+func writeContextIgnore(dir string, build spec.BuildSection, baseline []string) error {
 	seen := make(map[string]bool)
 	var patterns []string
 	add := func(p string) {
@@ -62,16 +61,14 @@ func writeContextIgnore(dir string, cfg *spec.Config, baseline []string) error {
 	for _, p := range baseline {
 		add(p)
 	}
-	if cfg != nil {
-		for _, p := range cfg.Defaults.ContextIgnore {
-			add(p)
-		}
+	for _, p := range build.ContextIgnore {
+		add(string(p))
 	}
 
 	var b strings.Builder
 	for _, name := range contextIgnoreFiles {
 		b.Reset()
-		fmt.Fprintf(&b, "# %s (generated -- do not edit; source: defaults.context_ignore in charly.yml)\n", name)
+		fmt.Fprintf(&b, "# %s (generated -- do not edit; source: section.build.context_ignore of the local document)\n", name)
 		for _, p := range patterns {
 			b.WriteString(p)
 			b.WriteByte('\n')
@@ -248,7 +245,7 @@ func ensureCharlyBinaryFresh(dir string, boxes map[string]*buildkit.ResolvedBox,
 // runHostFSPrep runs the FS-prep quartet in the SAME order the former host hostBuildPrep did
 // (clean → mkdir → context-ignore → remote-candy-copies → ensureCharlyBinaryFresh), replacing the
 // prepLeg HostBuild round-trip's FS-prep half.
-func runHostFSPrep(ctx context.Context, ex *sdk.Executor, dir, buildDir string, cfg *spec.Config, layers map[string]spec.CandyReader, resolved map[string]*buildkit.ResolvedBox, boxes []string, generateOnly bool) error {
+func runHostFSPrep(ctx context.Context, ex *sdk.Executor, dir, buildDir string, cfg *spec.Config, build spec.BuildSection, layers map[string]spec.CandyReader, resolved map[string]*buildkit.ResolvedBox, boxes []string, generateOnly bool) error {
 	if err := cleanStaleBuildDirs(buildDir, resolved, cfg); err != nil {
 		return fmt.Errorf("cleaning stale build dirs: %w", err)
 	}
@@ -259,7 +256,7 @@ func runHostFSPrep(ctx context.Context, ex *sdk.Executor, dir, buildDir string, 
 	if err != nil {
 		return fmt.Errorf("fetching context-ignore baseline: %w", err)
 	}
-	if err := writeContextIgnore(dir, cfg, baseline); err != nil {
+	if err := writeContextIgnore(dir, build, baseline); err != nil {
 		return fmt.Errorf("writing context ignore files: %w", err)
 	}
 	if err := createRemoteCandyCopies(buildDir, layers); err != nil {

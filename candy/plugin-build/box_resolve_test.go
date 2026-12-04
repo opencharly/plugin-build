@@ -40,34 +40,32 @@ func boxMapOfFixture(m map[string]spec.BoxConfig) spec.BoxMap {
 	return out
 }
 
-// testdataStyleConfig reconstructs the box tree the former charly/testdata/images.yml +
-// build.yml fixture declared (defaults + 7 named images, one disabled), as a literal
-// spec.Config — the same shape TestResolveImage/TestFullTag/TestEnabledField/
-// TestResolveImageNotFound exercised via charly's own LoadConfig("testdata").
+// testdataStyleConfig is a box tree of 7 named images, one disabled, as a literal spec.Config —
+// the shape TestResolveImage/TestFullTag/TestEnabledField/TestResolveImageNotFound read. A box's
+// own fields are never defaulted by its document
+// (DESIGN D-DEF-2), so each box authors its own `build:`; the document's `default:` carries only
+// where its boxes are published (D-CANDY-10).
 func testdataStyleConfig() *spec.Config {
 	return &spec.Config{
-		Defaults: spec.BoxConfig{
-			Base:      "quay.io/fedora/fedora:43",
-			Platforms: []string{"linux/amd64", "linux/arm64"},
-			Tag:       "auto",
-			Registry:  "ghcr.io/test",
-			Build:     []string{"rpm"},
-		},
+		Default: &spec.DocumentDefault{ImageRegistry: "ghcr.io/test"},
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
-			"base": {Base: "quay.io/fedora/fedora:43", Candy: []string{"pixi"}},
+			"base": {Base: "quay.io/fedora/fedora:43", Build: []string{"rpm"}, Candy: []string{"pixi"}},
 			"bazzite": {
 				Base:      "ghcr.io/ublue-os/bazzite:stable",
 				Platforms: []string{"linux/amd64"},
+				Build:     []string{"rpm"},
 				Candy:     []string{"custom-packages"},
 			},
 			"cuda": {
 				Base:      "quay.io/fedora/fedora:43",
 				Platforms: []string{"linux/amd64"},
+				Build:     []string{"rpm"},
 				Candy:     []string{"pixi", "cuda"},
 			},
 			"disabled-image": {
 				Base:    "quay.io/fedora/fedora:43",
 				Enabled: boolPtrFixture(false),
+				Build:   []string{"rpm"},
 				Candy:   []string{"nonexistent-layer"},
 			},
 			"inference": {
@@ -101,7 +99,7 @@ func TestResolveImage(t *testing.T) {
 		wantPlatforms  []string
 	}{
 		{
-			name:           "base image inherits defaults",
+			name:           "base image takes the resolver's own defaults",
 			boxName:        "base",
 			calverTag:      "2026.045.1415",
 			wantBase:       "quay.io/fedora/fedora:43",
@@ -198,51 +196,38 @@ func TestResolveImageNotFound(t *testing.T) {
 }
 
 func TestResolveImageBuilders(t *testing.T) {
+	// A box's builder map is its own (DESIGN D-DEF-2: a document never defaults a box's fields).
 	cfg := &spec.Config{
-		Defaults: spec.BoxConfig{
-			Registry:  "ghcr.io/test",
-			Build:     []string{"rpm"},
-			Platforms: []string{"linux/amd64"},
-			Builder:   spec.BuilderMap{"pixi": "default-builder", "npm": "default-builder"},
-		},
+		Default: &spec.DocumentDefault{ImageRegistry: "ghcr.io/test"},
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
-			"default-builder": {Candy: []string{}},
-			"custom-builder":  {Candy: []string{}},
-			"uses-default":    {Candy: []string{}},
-			"uses-custom":     {Candy: []string{}, Builder: spec.BuilderMap{"pixi": "custom-builder"}},
+			"default-builder": {Build: []string{"rpm"}, Platforms: []string{"linux/amd64"}, Candy: []string{}},
+			"custom-builder":  {Build: []string{"rpm"}, Platforms: []string{"linux/amd64"}, Candy: []string{}},
+			"uses-custom": {
+				Build: []string{"rpm"}, Platforms: []string{"linux/amd64"}, Candy: []string{},
+				Builder: spec.BuilderMap{"pixi": "custom-builder", "npm": "default-builder"},
+			},
+			"app": {Build: []string{"rpm"}, Platforms: []string{"linux/amd64"}, Candy: []string{}},
+			"my-builder": {
+				Build: []string{"rpm"}, Platforms: []string{"linux/amd64"}, Candy: []string{},
+				Builder: spec.BuilderMap{"pixi": "my-builder"},
+			},
 		}),
 	}
 
-	// Image with no explicit builder inherits defaults.builder
-	resolved, err := buildkit.ResolveBox(cfg, "uses-default", "test", "", resolveOptsFixture(spec.ResolveOpts{}))
-	if err != nil {
-		t.Fatalf("ResolveBox() error = %v", err)
-	}
-	if resolved.Builder.BuilderFor("pixi") != "default-builder" {
-		t.Errorf("Builder[pixi] = %q, want %q", resolved.Builder.BuilderFor("pixi"), "default-builder")
-	}
-
-	// Image with explicit builder overrides defaults per-type
-	resolved, err = buildkit.ResolveBox(cfg, "uses-custom", "test", "", resolveOptsFixture(spec.ResolveOpts{}))
+	// A box's own builder map, per type.
+	resolved, err := buildkit.ResolveBox(cfg, "uses-custom", "test", "", resolveOptsFixture(spec.ResolveOpts{}))
 	if err != nil {
 		t.Fatalf("ResolveBox() error = %v", err)
 	}
 	if resolved.Builder.BuilderFor("pixi") != "custom-builder" {
 		t.Errorf("Builder[pixi] = %q, want %q", resolved.Builder.BuilderFor("pixi"), "custom-builder")
 	}
-	// npm should still be inherited from defaults
 	if resolved.Builder.BuilderFor("npm") != "default-builder" {
 		t.Errorf("Builder[npm] = %q, want %q", resolved.Builder.BuilderFor("npm"), "default-builder")
 	}
 
-	// No defaults.builder → empty
-	cfg2 := &spec.Config{
-		Defaults: spec.BoxConfig{Build: []string{"rpm"}, Platforms: []string{"linux/amd64"}},
-		Box: boxMapOfFixture(map[string]spec.BoxConfig{
-			"app": {Candy: []string{}},
-		}),
-	}
-	resolved, err = buildkit.ResolveBox(cfg2, "app", "test", "", resolveOptsFixture(spec.ResolveOpts{}))
+	// No builder authored → empty.
+	resolved, err = buildkit.ResolveBox(cfg, "app", "test", "", resolveOptsFixture(spec.ResolveOpts{}))
 	if err != nil {
 		t.Fatalf("ResolveBox() error = %v", err)
 	}
@@ -250,18 +235,8 @@ func TestResolveImageBuilders(t *testing.T) {
 		t.Errorf("Builder = %v, want empty", resolved.Builder)
 	}
 
-	// Self-reference filtered out
-	cfg3 := &spec.Config{
-		Defaults: spec.BoxConfig{
-			Build:     []string{"rpm"},
-			Platforms: []string{"linux/amd64"},
-			Builder:   spec.BuilderMap{"pixi": "my-builder"},
-		},
-		Box: boxMapOfFixture(map[string]spec.BoxConfig{
-			"my-builder": {Candy: []string{}},
-		}),
-	}
-	resolved, err = buildkit.ResolveBox(cfg3, "my-builder", "test", "", resolveOptsFixture(spec.ResolveOpts{}))
+	// Self-reference filtered out.
+	resolved, err = buildkit.ResolveBox(cfg, "my-builder", "test", "", resolveOptsFixture(spec.ResolveOpts{}))
 	if err != nil {
 		t.Fatalf("ResolveBox() error = %v", err)
 	}
@@ -271,10 +246,9 @@ func TestResolveImageBuilders(t *testing.T) {
 
 	// Inheritance from base image
 	cfg4 := &spec.Config{
-		Defaults: spec.BoxConfig{Build: []string{"pac"}, Platforms: []string{"linux/amd64"}},
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
-			"base-img":    {Build: []string{"pac"}, Candy: []string{}, Builder: spec.BuilderMap{"aur": "aur-builder"}},
-			"aur-builder": {Candy: []string{}},
+			"base-img":    {Build: []string{"pac"}, Platforms: []string{"linux/amd64"}, Candy: []string{}, Builder: spec.BuilderMap{"aur": "aur-builder"}},
+			"aur-builder": {Build: []string{"pac"}, Platforms: []string{"linux/amd64"}, Candy: []string{}},
 			"child-img":   {Base: "base-img", Candy: []string{}},
 		}),
 	}
@@ -461,17 +435,15 @@ func TestResolveImageDistroBaseChain(t *testing.T) {
 	// Tests that distro: tags propagate through the entire base chain,
 	// not just the immediate parent.
 	cfg := &spec.Config{
-		Defaults: spec.BoxConfig{
-			Registry:  "ghcr.io/test",
-			Build:     []string{"rpm"},
-			Platforms: []string{"linux/amd64"},
-		},
+		Default: &spec.DocumentDefault{ImageRegistry: "ghcr.io/test"},
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
 			// Level 0: defines distro
 			"fedora": {
-				Base:   "quay.io/fedora/fedora:43",
-				Distro: []string{"fedora:43", "fedora"},
-				Candy:  []string{},
+				Base:      "quay.io/fedora/fedora:43",
+				Build:     []string{"rpm"},
+				Platforms: []string{"linux/amd64"},
+				Distro:    []string{"fedora:43", "fedora"},
+				Candy:     []string{},
 			},
 			// Level 1: no distro set, should inherit from fedora
 			"fedora-nonfree": {
@@ -518,16 +490,14 @@ func TestResolveImageDistroBaseChain(t *testing.T) {
 func TestResolveImageBuildBaseChain(t *testing.T) {
 	// Tests that build: formats propagate through the base chain.
 	cfg := &spec.Config{
-		Defaults: spec.BoxConfig{
-			Registry:  "ghcr.io/test",
-			Platforms: []string{"linux/amd64"},
-		},
+		Default: &spec.DocumentDefault{ImageRegistry: "ghcr.io/test"},
 		Box: boxMapOfFixture(map[string]spec.BoxConfig{
 			// Level 0: defines build
 			"arch": {
-				Base:  "docker.io/library/archlinux:latest",
-				Build: []string{"pac"},
-				Candy: []string{},
+				Base:      "docker.io/library/archlinux:latest",
+				Platforms: []string{"linux/amd64"},
+				Build:     []string{"pac"},
+				Candy:     []string{},
 			},
 			// Level 1: no build set, should inherit from arch
 			"arch-extended": {

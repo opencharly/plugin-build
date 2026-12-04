@@ -11,9 +11,8 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// host_prep_test.go — migrated from charly/generate_speedup_test.go (K3 host-prep move,
-// coneB-render): writeContextIgnore moved to host_prep.go (a pure function of dir/cfg/baseline,
-// no host-only dependency). testBaseline mirrors charly/charly.yml's context_ignore_baseline:
+// host_prep_test.go — writeContextIgnore is a pure function of the project dir, the local
+// document's build section and the baseline, with no host-only dependency. testBaseline mirrors charly/charly.yml's context_ignore_baseline:
 // directive verbatim (a separate module can't //go:embed the charly binary's embedded config).
 var testBaseline = []string{
 	".git", "bin", "charly", "*.md",
@@ -23,15 +22,17 @@ var testBaseline = []string{
 }
 
 // TestWriteContextIgnore verifies the generated .containerignore / .dockerignore carry the
-// always-on baseline AND defaults.context_ignore, that duplicates are collapsed, and that both
-// engine files are byte-identical in body.
+// always-on baseline AND the local document's section.build.context_ignore (D-STORE-15), read
+// through kit.LocalSection and buildSectionOf exactly as the resolve reads it; that duplicates are
+// collapsed; and that both engine files are byte-identical in body.
 func TestWriteContextIgnore(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &spec.Config{
-		// "image" duplicated to exercise dedup against author input.
-		Defaults: spec.BoxConfig{ContextIgnore: []string{"image", ".check", "image"}},
-	}
-	if err := writeContextIgnore(dir, cfg, testBaseline); err != nil {
+	// "image" duplicated to exercise dedup against author input.
+	section := localSectionFixture(t, `section:
+  build:
+    context_ignore: [image, .check, image]
+`)
+	if err := writeContextIgnore(dir, buildSectionOf(section), testBaseline); err != nil {
 		t.Fatalf("writeContextIgnore: %v", err)
 	}
 

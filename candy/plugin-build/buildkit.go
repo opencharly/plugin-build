@@ -163,9 +163,9 @@ func (c driveConfig) buildImage(ctx context.Context, box spec.BuildResolveBox, c
 		return "", fmt.Errorf("writing the Containerfile for %s: %w", box.Name, err)
 	}
 
-	// The daemon's one setting this drive resolves is the renamed INNER concurrency
-	// (`stage_parallelism`, formerly `podman build --jobs N`): under BuildKit it is the daemon's
-	// `[worker.oci] max-parallelism`, applied when the daemon starts.
+	// The daemon's one setting this drive resolves is `action_concurrency` (D-STORE-15), how many
+	// IR actions of one build run at once: under BuildKit it is the daemon's `[worker.oci]
+	// max-parallelism`, applied when the daemon starts.
 	daemon, err := buildkitdrive.Ensure(ctx, buildkitdrive.ExecRunner{}, c.daemonOptions())
 	if err != nil {
 		return "", fmt.Errorf("preparing the builder for %s: %w", box.Name, err)
@@ -463,18 +463,18 @@ func imageBuildLockError(box spec.BuildResolveBox, err error) error {
 	return fmt.Errorf("acquiring the per-image build lock for %s (%s): %w — another charly process is building this image; wait for it to finish and re-run (the second build then re-uses the builder's cache)", box.Name, box.FullTag, err)
 }
 
-// daemonOptions maps the project's authored `defaults.buildkit` onto the buildkitdrive
-// daemon settings. An unauthored field takes the drive's fallback: the resolved stage
-// parallelism for max-parallelism and the CHARLY_BUILD_REGISTRY_MIRROR env for the mirror.
-// The GC budget itself defaults in sdk/buildkitdrive (100 GB), so a project that authors
+// daemonOptions maps the machine's `section.build.daemon` (D-STORE-15) onto the buildkitdrive
+// daemon settings. An unset field takes the drive's fallback: the resolved action
+// concurrency for max-parallelism and the CHARLY_BUILD_REGISTRY_MIRROR env for the mirror.
+// The GC budget itself defaults in sdk/buildkitdrive (100 GB), so a machine that sets
 // nothing still gets the cache-preserving policy instead of buildkitd's 373 GB free-space
 // target that prunes the cache to its ~10 GB floor (opencharly/charly#1292).
 func (c driveConfig) daemonOptions() buildkitdrive.DaemonOptions {
 	opts := buildkitdrive.DaemonOptions{
-		MaxParallelism: c.StageParallelism,
+		MaxParallelism: c.ActionConcurrency,
 		RegistryMirror: c.RegistryMirror,
 	}
-	bk := c.Buildkit
+	bk := c.Daemon
 	if bk == nil {
 		return opts
 	}
@@ -511,7 +511,7 @@ func (c driveConfig) daemonOptions() buildkitdrive.DaemonOptions {
 
 // buildPlatforms narrows a local solve to ONE platform.
 //
-// box.Platforms comes from cfg.Defaults.Platforms / img.Platforms. When a project declares no platforms the base
+// box.Platforms comes from the box's own `platform:`. When a box declares none the base
 // image's multi-arch manifest list expands into one build PER architecture — so a local build of a box based on
 // quay.io/fedora/fedora:43 builds both linux/amd64 and linux/arm64 for an image only ever run on this host. On a
 // host without arm64 emulation that cannot complete at all; with emulation registered it is several times the

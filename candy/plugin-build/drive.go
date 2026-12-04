@@ -15,13 +15,13 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// jobsFallback is the outer image-level concurrency (images per DAG level) used when the
-// host-resolved reply.Jobs is unset (< 1). Mirrors the former host-side buildImages fallback.
-const jobsFallback = 4
+// concurrencyFallback is how many boxes build at once (images per DAG level) when neither
+// `--concurrency` nor the local document's `section.build.concurrency` (D-STORE-15) sets it.
+const concurrencyFallback = 4
 
 // driveConfig is the candy-side drive model — the small set of resolved knobs the drive reads.
-// Platform/StageParallelism come from the host build-resolve reply (already resolved host-side);
-// Jobs/Cache are the config-resolved tunables; Push/NoCache are raw CLI flags the candy reads
+// Platform/ActionConcurrency come from the build-resolve reply; Concurrency/Cache are the
+// tunables resolved from the CLI and the local document's build section (D-STORE-15); Push/NoCache are raw CLI flags the candy reads
 // directly from the BuildRequest (the reply does NOT carry NoCache). Dir is the project dir the
 // build runs in; BuildDir is its generated `.build/` tree.
 //
@@ -40,16 +40,16 @@ type driveConfig struct {
 	// A box an `import:` namespace supplies is built locally when the build needs it (its current
 	// tag may not exist yet), but its package belongs to the repo that sources it, so this repo's
 	// token cannot write it and must not try (opencharly/.github#279). Empty when Push is false.
-	PushTargets      map[string]bool
-	NoCache          bool   // --no-cache
-	Jobs             int    // outer concurrency (images per DAG level)
-	StageParallelism int    // inner concurrency: the stages of ONE build, resolved host-side
-	Dir              string // project dir the build runs in
-	BuildDir         string // the generated `.build/` tree inside Dir
-	RegistryMirror   string // local charly OCI registry mirrored for ghcr.io/opencharly
-	// Buildkit is the project's authored buildkitd daemon settings (defaults.buildkit):
-	// the GC budget, worker knobs and registry mirror the drive renders into buildkitd.toml.
-	Buildkit *spec.Buildkit
+	PushTargets       map[string]bool
+	NoCache           bool   // --no-cache
+	Concurrency       int    // how many boxes build at once (images per DAG level)
+	ActionConcurrency int    // how many IR actions of ONE build run at once
+	Dir               string // project dir the build runs in
+	BuildDir          string // the generated `.build/` tree inside Dir
+	RegistryMirror    string // local charly OCI registry mirrored for ghcr.io/opencharly
+	// Daemon is the machine's build-daemon settings (section.build.daemon, D-STORE-15): the GC
+	// budget, worker knobs and registry mirror the drive renders into buildkitd.toml.
+	Daemon *spec.Buildkit
 	// Ex is the executor the ensure contract needs. The drive resolves and builds entirely
 	// plugin-side, but a BASE image that is absent locally must be ensured through
 	// ensureViaResolveAndBuild (ensure.go), which takes one — and until now no drive path held
@@ -104,21 +104,21 @@ func runBoxBuildWithEngine(ctx context.Context, ex *sdk.Executor, req spec.Build
 		return nil, err
 	}
 	cfg := driveConfig{
-		RunEngine:        buildEngineFor(reply.EngineName, requested),
-		Platform:         reply.Platform,
-		Cache:            reply.Cache,
-		Push:             req.Push,
-		PushTargets:      pushTargets(req, reply),
-		NoCache:          req.NoCache,
-		Jobs:             int(reply.Jobs),
-		StageParallelism: int(reply.StageParallelism),
-		Dir:              req.Dir,
-		BuildDir:         filepath.Join(buildDir(req.Dir), ".build"),
+		RunEngine:         buildEngineFor(reply.EngineName, requested),
+		Platform:          reply.Platform,
+		Cache:             reply.Cache,
+		Push:              req.Push,
+		PushTargets:       pushTargets(req, reply),
+		NoCache:           req.NoCache,
+		Concurrency:       int(reply.Concurrency),
+		ActionConcurrency: int(reply.ActionConcurrency),
+		Dir:               req.Dir,
+		BuildDir:          filepath.Join(buildDir(req.Dir), ".build"),
 		// The local charly OCI registry the daemon mirrors ghcr.io to, so a base image
 		// built earlier in the same run resolves locally. Set by the deployment's build
 		// configuration; empty leaves the daemon's own resolution (upstream registry).
 		RegistryMirror: os.Getenv("CHARLY_BUILD_REGISTRY_MIRROR"),
-		Buildkit:       reply.Buildkit,
+		Daemon:         reply.Daemon,
 		Ex:             ex,
 	}
 
@@ -187,7 +187,7 @@ func runBoxGenerate(ctx context.Context, ex *sdk.Executor, req spec.BuildRequest
 
 // buildImages runs the build-order loop over the host-resolved drive-model. A filtered (named)
 // selection (reply.Order non-empty) builds sequentially in dependency order; a full build
-// (reply.Levels) uses level-based parallelism bounded by cfg.Jobs, merging each level before the
+// (reply.Levels) uses level-based parallelism bounded by c.Concurrency, merging each level before the
 // next so children start from a merged (fewer-layer) base image. Returns the built box descriptors
 // in build order (the caller derives FullTags + the push list). Mirrors the former host-side
 // BuildCmd.buildImages branch-for-branch.
@@ -219,9 +219,9 @@ func (c driveConfig) buildImages(ctx context.Context, ex *sdk.Executor, reply sp
 	}
 
 	// Full build: level-based parallelism.
-	jobs := c.Jobs
-	if jobs < 1 {
-		jobs = jobsFallback
+	concurrency := c.Concurrency
+	if concurrency < 1 {
+		concurrency = concurrencyFallback
 	}
 
 	for i, level := range reply.Levels {
@@ -241,7 +241,7 @@ func (c driveConfig) buildImages(ctx context.Context, ex *sdk.Executor, reply sp
 			refs[0] = ref
 		} else {
 			g, _ := errgroup.WithContext(ctx)
-			g.SetLimit(jobs)
+			g.SetLimit(concurrency)
 
 			for idx, name := range level {
 				idx, name := idx, name
