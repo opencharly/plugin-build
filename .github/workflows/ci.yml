@@ -1,0 +1,24 @@
+# The repo's lint gate. Until this file, the repo shipped only the org-wide tag-on-merge
+# dispatcher, so golangci-lint never ran and a finding would land unseen
+# (opencharly/plugin-build#79). The gate itself is the ONE reusable workflow in
+# opencharly/.github; this file is only the caller.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    uses: opencharly/.github/.github/workflows/lint.yml@main
+    with:
+      working-directory: candy/plugin-build
