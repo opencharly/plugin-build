@@ -96,10 +96,9 @@ func resolveProjectEnvelope(ctx context.Context, ex *sdk.Executor, req spec.Reso
 	builderCfg := loaderkit.ProjectBuilderConfig(uf)
 	initCfg := loaderkit.ProjectInitConfig(uf, resolveInitLeg(ctx, ex))
 
-	// SCAN: threads req VERBATIM (Dir/IncludeDisabled/ExtraCandyRefs) — unlike resolveBuildEngine's
-	// own scan (which hardcodes ExtraCandyRefs: nil, since build/generate never widens the scan),
-	// the deleted host projector DID thread ExtraCandyRefs through ScanAllCandyWithConfigOpts, so
-	// this must too (candy/plugin-installstep + plugin-fleet both rely on it for add_candy: refs).
+	// SCAN: threads req VERBATIM (Dir/IncludeDisabled/ExtraCandyRefs): the caller owns the scan's
+	// widening — a deploy's add_candy: refs, and for a check instance the charly-packaging node
+	// (deploykit.CheckInstanceRefs) — and candy/plugin-installstep + plugin-fleet both rely on it.
 	localScanned, err := scanLocalLeg(ctx, ex, uf, dir, distroCfg)
 	if err != nil {
 		return spec.ResolvedProject{}, err

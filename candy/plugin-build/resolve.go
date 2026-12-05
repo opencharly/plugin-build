@@ -73,6 +73,10 @@ func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildReq
 	// still gets its own remote candy refs collected, matching what buildkit.ResolveAllBox
 	// already does with the identical field for the RESOLVE half (step 6 below).
 	rr := spec.ResolvedProjectRequest{Dir: dir, IncludeDisabled: req.IncludeDisabled, ExtraCandyRefs: req.ExtraCandyRefs, RequestedBoxes: boxes}
+	scan, err := checkInstanceScan(rr, req.DevLocalPkg)
+	if err != nil {
+		return spec.BuildResolveReply{Error: errString(err)}, nil
+	}
 
 	// --- 1. LOAD the project plugin-side (K1 reverse legs) ---
 	uf, ok, err := loaderkit.LoadUnifiedViaExecutor(ctx, ex, dir)
@@ -103,7 +107,7 @@ func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildReq
 	if err != nil {
 		return spec.BuildResolveReply{Error: errString(err)}, nil
 	}
-	layers, err := loaderkit.ScanCandyFromLocal(localScanned, initCfg, scanSeamsLeg(ctx, ex, rr, cfg, distroCfg, stderrWarn))
+	layers, err := loaderkit.ScanCandyFromLocal(localScanned, initCfg, scanSeamsLeg(ctx, ex, scan, cfg, distroCfg, stderrWarn))
 	if err != nil {
 		return spec.BuildResolveReply{Error: errString(err)}, nil
 	}
@@ -205,7 +209,6 @@ func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildReq
 	dg.Boxes = resolved
 	dg.InitConfig = initCfg
 	dg.GlobalOrder = globalOrder
-	dg.DevLocalPkg = req.DevLocalPkg
 	// The content kinds (ops.OpContent): render-prep asks them what each box's composed candies'
 	// owned nodes contribute — skill bodies installed into the image, and their label.
 	content, err := ownedContentSource(ctx, ex)
@@ -278,6 +281,21 @@ func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildReq
 	}
 	applyDriveTunables(&reply, req, section)
 	return reply, nil
+}
+
+// checkInstanceScan returns the request a build scans its candies with: rr, and for a check
+// instance (devLocalPkg) also the charly-packaging node of the running charly's release
+// (deploykit.CheckInstanceRefs, D-CHK-4). The scan puts the node into the envelope, where the
+// render finds it (deploykit.NewRenderGeneratorFromProject) and installs the build under test
+// from it. Only the scan widens: the node composes into no box, so the plugin connect and the
+// validate gate keep the build's own scope.
+func checkInstanceScan(rr spec.ResolvedProjectRequest, devLocalPkg bool) (spec.ResolvedProjectRequest, error) {
+	refs, err := deploykit.CheckInstanceRefs(rr.ExtraCandyRefs, devLocalPkg)
+	if err != nil {
+		return spec.ResolvedProjectRequest{}, err
+	}
+	rr.ExtraCandyRefs = refs
+	return rr, nil
 }
 
 // connectPluginsOrFatal runs the build-time plugin CONNECT leg (registry M — host
