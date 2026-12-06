@@ -1,0 +1,23 @@
+# The module's lint gate: it calls the org's one reusable golangci-lint workflow in
+# opencharly/.github, passing the module directory. The reusable pins the toolchain from
+# that module's go.mod and the linter version.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    uses: opencharly/.github/.github/workflows/lint.yml@main
+    with:
+      working-directory: candy/plugin-build
