@@ -34,8 +34,6 @@ import (
 //go:embed schema/*.cue
 var schemaFS embed.FS
 
-const calver = "2026.182.1600"
-
 // NewProvider returns the build-drive provider for in-proc registration or out-of-proc serving.
 func NewProvider() pb.ProviderServer { return &provider{} }
 
@@ -48,13 +46,12 @@ func NewProvider() pb.ProviderServer { return &provider{} }
 // The self-contained #BuildDispatch def exists only to satisfy the non-empty-schema load gate +
 // document the seam.
 func NewMeta() pb.PluginMetaServer {
-	return sdk.NewMeta(calver,
-		[]sdk.ProvidedCapability{
-			{Class: "build", Word: "box", Phase: sdk.PhaseBuild},
-			{Class: "build", Word: "generate", Phase: sdk.PhaseBuild},
-			{Class: "build", Word: "ensure", Phase: sdk.PhaseBuild},
-			{Class: "build", Word: "project", Phase: sdk.PhaseBuild},
-		},
+	return sdk.NewMeta([]sdk.ProvidedCapability{
+		{Class: "build", Word: "box", Phase: sdk.PhaseBuild},
+		{Class: "build", Word: "generate", Phase: sdk.PhaseBuild},
+		{Class: "build", Word: "ensure", Phase: sdk.PhaseBuild},
+		{Class: "build", Word: "project", Phase: sdk.PhaseBuild},
+	},
 		schemaFS)
 }
 
