@@ -11,3 +11,45 @@
 discover:
     - path: candy
       recursive: true
+
+# ---------------------------------------------------------------------------
+# THE BED for this plugin.
+#
+# A `kind:local` TEMPLATE installs nothing (`candy: []` is required there) and
+# carries no plan; the deploy that composes it is `disposable: true`, so
+# `charly check run` may create and remove it. The check validates the
+# repository's own project through `${CHARLY_BIN}` — the ACTIVE binary, stamped
+# by the check runtime's var resolver — so the plugin's capabilities are served
+# by the binary under test, never by a stale install from PATH.
+# ---------------------------------------------------------------------------
+plugin-build-bed-base:
+  local:
+    description: 'Minimal kind:local template for the plugin-build bed: installs nothing and carries no
+      plan; the checks live on the deploy that composes it.'
+    candy: []
+check-plugin-build-validate:
+  local:
+    from: plugin-build-bed-base
+    host: local
+    disposable: true
+    lifecycle: test
+    plan:
+    - check: the plugin-build plugin loads through the binary under test and its capabilities validate
+      id: build-validate
+      context:
+      - runtime
+      timeout: 300s
+      exit_status: 0
+      stdout:
+        contains: 0 errors
+      command:
+        in_container: false
+        command: 'set -eu
+
+          pwd
+
+          ls charly.yml
+
+          ${CHARLY_BIN} box validate
+
+          '
