@@ -46,12 +46,13 @@ func NewProvider() pb.ProviderServer { return &provider{} }
 // The self-contained #BuildDispatch def exists only to satisfy the non-empty-schema load gate +
 // document the seam.
 func NewMeta() pb.PluginMetaServer {
-	return sdk.NewMeta([]sdk.ProvidedCapability{
-		{Class: "build", Word: "box", Phase: sdk.PhaseBuild},
-		{Class: "build", Word: "generate", Phase: sdk.PhaseBuild},
-		{Class: "build", Word: "ensure", Phase: sdk.PhaseBuild},
-		{Class: "build", Word: "project", Phase: sdk.PhaseBuild},
-	},
+	return sdk.NewMeta(
+		[]sdk.ProvidedCapability{
+			{Class: "build", Word: "box", Phase: sdk.PhaseBuild},
+			{Class: "build", Word: "generate", Phase: sdk.PhaseBuild},
+			{Class: "build", Word: "ensure", Phase: sdk.PhaseBuild},
+			{Class: "build", Word: "project", Phase: sdk.PhaseBuild},
+		},
 		schemaFS)
 }
 
