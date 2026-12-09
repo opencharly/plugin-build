@@ -56,14 +56,35 @@ import (
 // plugin-side; one branch per step, mirroring the former host hostBuildBuildResolve.
 //
 //nolint:gocyclo // resolve orchestrator — the linear sequence (load, vocab, scan, connect,
-func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildRequest, generateOnly bool) (spec.BuildResolveReply, error) {
-	dir := req.Dir
-	if dir == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return spec.BuildResolveReply{}, err
+// projectDirFor resolves the project directory a build request names, in the order a venue can honour
+// it: the request's own Dir when it exists HERE, else the project this venue was delivered as
+// CHARLY_PROJECT_DIR, else the working directory. A Dir that exists only on the controller (a check
+// bed's deploy names the tree it ran from) is not an absent project, and treating it as one makes the
+// envelope resolve the caller's repository remotely at its own version — a fetch a worktree build
+// cannot satisfy because that version is not a tag.
+func projectDirFor(reqDir string) (string, error) {
+	if reqDir != "" {
+		if _, err := os.Stat(reqDir); err == nil {
+			return reqDir, nil
 		}
-		dir = cwd
+	}
+	if env := os.Getenv("CHARLY_PROJECT_DIR"); env != "" {
+		if _, err := os.Stat(env); err == nil {
+			return env, nil
+		}
+	}
+	return os.Getwd()
+}
+
+func resolveBuildEngine(ctx context.Context, ex *sdk.Executor, req spec.BuildRequest, generateOnly bool) (spec.BuildResolveReply, error) {
+	// The request's Dir names the project as the CALLER sees it, which on a venue is often a path that
+	// exists only on the controller (a check bed's deploy names the tree it ran from). A Dir that does
+	// not exist here is therefore not "no project": the venue publishes the project it was delivered as
+	// CHARLY_PROJECT_DIR, and resolving that is what keeps a local project local instead of falling
+	// back to a remote fetch of the caller's repository at its own version.
+	dir, err := projectDirFor(req.Dir)
+	if err != nil {
+		return spec.BuildResolveReply{}, err
 	}
 	boxes := buildkit.NormalizeBoxArgs(req.Boxes)
 
