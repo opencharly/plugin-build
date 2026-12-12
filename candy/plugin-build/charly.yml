@@ -4,12 +4,10 @@ plugin-build:
             The BUILD-DRIVE plugin: it OWNS the build drive — BuildKit is the builder (the build-order loop, the
             per-image build lock, the push, and the merge gate) for `build:box` (the `charly box
             build` engine) and `build:generate` (the `charly box generate` engine), AND the
-            ensure-image ORCHESTRATION for `build:ensure` (core-min wave 3, build-engine cluster
-            relocation — the former core ensure-image + cross-engine-transfer helpers): pull an
+            ensure-image ORCHESTRATION for `build:ensure` : pull an
             image, falling back to a local (or remote-cached) build reached via the SAME in-process
             build:box drive this candy already owns — no new build seam. The heavy loader/render
-            RESOLVE runs PLUGIN-SIDE ITSELF (resolveBuildEngine, K3 U6 — the former host-side
-            NewGenerator this candy used to call over HostBuild is DELETED, #55 step3 3-II), reaching
+            RESOLVE runs PLUGIN-SIDE ITSELF (resolveBuildEngine), reaching
             the host only for what a sdk-only candy structurally cannot do (the bootstrap-delicate
             local scan, the git fetch, the build-time plugin connect, the host-fs prep) over a small
             `buildengine-*` HostBuild leg family; the layer MERGE crosses to verb:oci via
@@ -24,10 +22,10 @@ plugin-build:
             LOCAL CHARLY OCI REGISTRY under the same FullTag, which the daemon mirrors
             `ghcr.io/opencharly` to, so any base the store does not hold resolves internally
             rather than against the upstream registry. build:generate renders the .build/
-            Containerfile tree in its own code (via sdk/deploykit, #67) and returns the written paths
+            Containerfile tree in its own code (via sdk/deploykit) and returns the written paths
             (no podman, no merge); build:ensure resolves a project-authored image identifier
-            against charly.yml PLUGIN-SIDE (loaderkit.LoadUnified via the K1 loader reverse legs —
-            no "box-ref-resolve" HostBuild seam, shed #55 coneK1 #8) and a remote
+            against charly.yml PLUGIN-SIDE (loaderkit.LoadUnified via the loader reverse legs —
+            no "box-ref-resolve" HostBuild seam) and a remote
             @github.com/... identifier via HostBuild("remote-image-resolve", …) (git clone/cache
             ONLY, then plugin-side resolve), then pulls/tags through the resolved run engine's
             binary from the engine capability table (no engine word literal, no seam needed —
