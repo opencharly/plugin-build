@@ -3,8 +3,8 @@
 Standalone plugin repo for the build drive (`build:box` / `build:generate` /
 `build:ensure`). The plugin is a Go module at `candy/plugin-build/` (module path
 `github.com/opencharly/plugin-build/candy/plugin-build`); the root `charly.yml`
-only declares `discover: candy` so the repo is a project and its candy is
-scanned.
+declares `discover: candy`, so the repo is a project and
+its candy is scanned, and in `plugin:` the plugins its documents use.
 
 Canonical files:
 

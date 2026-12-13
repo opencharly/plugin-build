@@ -11,3 +11,8 @@
 discover:
     - path: candy
       recursive: true
+
+# The plugins this project's documents use (D-PLUG-4).
+plugin:
+    plugin-candy-kind: {repo: opencharly/plugin-candy-kind, release: v2026.346.1534, digest: "sha256:b58a5f6a19f1040a0d8ddf447632dd5945abd39d81b3093999daf4acb29e522b"}
+    plugin-command: {repo: opencharly/plugin-command, release: v2026.341.1420, digest: "sha256:dcd1f4743bc22613d11e789e0163241c006382fd8637227b8f0a7cc4bd8da31e"}
