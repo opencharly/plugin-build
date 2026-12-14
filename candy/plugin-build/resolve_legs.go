@@ -238,10 +238,10 @@ func ensureRepoLeg(ctx context.Context, ex *sdk.Executor) func(repoPath, version
 // kind-recognition snapshot over the EXISTING `loader-threaded` host leg, and the build vocabulary
 // derived from the resolve's own distroCfg — the same DistroConfig the deleted host leg re-derived
 // via LoadDefaultBuildConfig before calling RegisterBuildVocabulary.
-func parseCandyManifestLeg(ctx context.Context, ex *sdk.Executor, distroCfg *spec.DistroConfig) func(string) (*spec.Candy, error) {
+func parseCandyManifestLeg(ctx context.Context, ex *sdk.Executor, distroCfg *spec.DistroConfig) func(string) (*spec.Candy, []spec.WordUse, error) {
 	threaded := loaderkit.LoaderThreadedViaExecutor(ctx, ex)
 	vocab := spec.NewCandyVocab(distroCfg)
-	return func(path string) (*spec.Candy, error) {
+	return func(path string) (*spec.Candy, []spec.WordUse, error) {
 		return loaderkit.ParseCandyManifest(path, threaded, vocab)
 	}
 }
@@ -249,7 +249,7 @@ func parseCandyManifestLeg(ctx context.Context, ex *sdk.Executor, distroCfg *spe
 // scanRemoteLeg scans the wanted bare refs out of a downloaded repo cache — PLUGIN-SIDE over
 // loaderkit.ScanRemoteCandy with the parse leg above. cfg-agnostic, so the root and namespaced scans
 // share this one copy (R3).
-func scanRemoteLeg(parseDoc func(string) (*spec.Candy, error)) func(cacheDir, repoPath string, wantRefs map[string]bool) (map[string]spec.ScannedCandy, error) {
+func scanRemoteLeg(parseDoc func(string) (*spec.Candy, []spec.WordUse, error)) func(cacheDir, repoPath string, wantRefs map[string]bool) (map[string]spec.ScannedCandy, error) {
 	return func(cacheDir, repoPath string, wantRefs map[string]bool) (map[string]spec.ScannedCandy, error) {
 		return loaderkit.ScanRemoteCandy(cacheDir, repoPath, wantRefs, parseDoc)
 	}

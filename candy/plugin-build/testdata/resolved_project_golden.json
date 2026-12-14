@@ -30,6 +30,7 @@
         "base",
         "charly"
       ],
+      "need": {},
       "user": "user",
       "uid": 1000,
       "gid": 1000,
@@ -57,6 +58,7 @@
   "candies": {
     "charly": {
       "name": "charly",
+      "need": {},
       "version": "2026.100.0004",
       "description": "the charly toolchain",
       "status": "working",
@@ -94,7 +96,8 @@
   "deploy": {
     "demo-pod": {
       "description": "demo deploy",
-      "target": "pod"
+      "target": "pod",
+      "need": {}
     }
   }
 }

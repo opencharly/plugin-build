@@ -147,14 +147,19 @@ func runBoxBuildWithEngine(ctx context.Context, ex *sdk.Executor, req spec.Build
 	if err != nil {
 		return nil, err
 	}
-	// The build created new images — invalidate the persistent image-list cache so
-	// the next status run re-fetches the fresh list instead of serving a stale one.
-	kit.InvalidateImageCache()
-
 	// No push step here any more: a --push build pushes DURING each image's build (BuildKit's
 	// image exporter, one path for every platform), and the driver split it replaces — docker
 	// buildx pushing inline vs podman manifest-pushing afterwards — is deleted with the drivers.
+	return builtRefs(builtBoxes)
+}
 
+// builtRefs ends a build that created images: it invalidates the persistent image-list cache, so
+// the next status run re-fetches the list instead of serving a stale one, and returns the built
+// refs. A cache that cannot be invalidated is an error of the build.
+func builtRefs(builtBoxes []spec.BuildResolveBox) ([]string, error) {
+	if err := kit.InvalidateImageCache(); err != nil {
+		return nil, err
+	}
 	built := make([]string, 0, len(builtBoxes))
 	for _, box := range builtBoxes {
 		built = append(built, box.FullTag)
