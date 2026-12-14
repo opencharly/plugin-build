@@ -149,7 +149,9 @@ func runBoxBuildWithEngine(ctx context.Context, ex *sdk.Executor, req spec.Build
 	}
 	// The build created new images — invalidate the persistent image-list cache so
 	// the next status run re-fetches the fresh list instead of serving a stale one.
-	kit.InvalidateImageCache()
+	if err := kit.InvalidateImageCache(); err != nil {
+		return nil, err
+	}
 
 	// No push step here any more: a --push build pushes DURING each image's build (BuildKit's
 	// image exporter, one path for every platform), and the driver split it replaces — docker
